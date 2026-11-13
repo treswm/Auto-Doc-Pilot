@@ -58,3 +58,17 @@ test('internal sharing is on by default and REVIEW_DROP_SHARE=off keeps Drops pr
   assert.equal(reviewDropShareEnabled(), false);
   if (previous === undefined) delete process.env.REVIEW_DROP_SHARE; else process.env.REVIEW_DROP_SHARE = previous;
 });
+
+test('Drop page uses "Submit your decision", submits a survey, and jumps there after the last edit', async () => {
+  const { buildReviewData, buildReviewDropHtml } = await import('../lib/review-drop.js');
+  const data = buildReviewData({
+    article: { id: 1, title: 'A', html_url: 'https://x' }, originalHtml: '<p>a</p>', releaseLabel: 'Release T', editUrl: '', slug: 't',
+    sectionChanges: [{ section: 'S', before: '<p>a</p>', after: '<p>b</p>', edits: [{ instruction: 'i' }] }],
+  });
+  const html = buildReviewDropHtml(data);
+  assert.match(html, /<h2>Submit your decision<\/h2>/);
+  assert.doesNotMatch(html, /Send back your decisions/);
+  assert.match(html, /id="submit"[^>]*>Submit your decision</);
+  assert.match(html, /Drop\.survey\.submit\("review-decision"/);
+  assert.match(html, /setTimeout\(goToSubmit, 220\)/);
+});

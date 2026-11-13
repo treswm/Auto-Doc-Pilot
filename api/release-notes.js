@@ -27,6 +27,7 @@ import {
 import { getCurrentBrand } from "../config/zendesk.js";
 import { buildFocusedReleaseNotes, checkEditsMatchFeatures, isReasoningModel } from "../lib/release-feature-match.js";
 import { reviewDropsEnabled, createArticleReviewDrop, buildReviewIndexPdf } from "../lib/review-drop.js";
+import { NO_HISTORY_RULE, findNewHistoryPhrases } from "../lib/wording-rules.js";
 import { normalizedHeading, articleHeadings, sectionRange, locateEditRange, findDroppedContent } from "../lib/article-sections.js";
 
 const router = express.Router();
@@ -164,16 +165,17 @@ export async function reviseArticleSections({ originalHtml, proposedCopy, releas
     const heading = range.heading;
     const currentSectionHtml = revisedHtml.slice(range.start, range.end);
     const baseMessages = [
-      { role: "system", content: `You are the Hi Marley Help Center article writer. Return only the complete revised HTML for the supplied article section, including its original heading. Do not return JSON or a Markdown code fence. Preserve all correct HTML, links, images, tables, and formatting in this section. Apply only the supported edits. Keep every existing sentence and image unless an edit's sourceQuote marks that exact text for replacement. When a change applies only to some customers, case types, or channels, add a sentence or note instead of rewriting text that is still true for everyone else. Follow this writer profile:\n${JSON.stringify(profile, null, 2)}` },
+      { role: "system", content: `You are the Hi Marley Help Center article writer. Return only the complete revised HTML for the supplied article section, including its original heading. Do not return JSON or a Markdown code fence. Preserve all correct HTML, links, images, tables, and formatting in this section. Apply only the supported edits. Keep every existing sentence and image unless an edit's sourceQuote marks that exact text for replacement. When a change applies only to some customers, case types, or channels, add a sentence or note instead of rewriting text that is still true for everyone else. ${NO_HISTORY_RULE} Follow this writer profile:\n${JSON.stringify(profile, null, 2)}` },
       { role: "user", content: `Article: ${articleTitle}\n\nRelease notes:\n${releaseNotes}\n\nTarget section: ${heading}${normalizedHeading(heading) !== normalizedHeading(section) ? ` (the edits call it "${section}")` : ""}\n\nRequested edits:\n${JSON.stringify(edits, null, 2)}\n\nCurrent section HTML:\n${currentSectionHtml}` },
     ];
     let replacement = null;
     let dropped = null;
+    let history = [];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const messages = attempt === 0 ? baseMessages : [
         ...baseMessages,
         { role: "assistant", content: replacement },
-        { role: "user", content: `Your revision deleted existing content that no edit asked to change. Return the section again with these restored exactly, plus the requested edits:\n${[...dropped.sentences.map((sentence) => `- Sentence: ${sentence}`), ...dropped.images.map((src) => `- Image: ${src}`)].join("\n")}` },
+        { role: "user", content: `Fix these problems and return the full section again.${dropped.sentences.length || dropped.images.length ? `\nYour revision deleted existing content that no edit asked to change. Restore exactly:\n${[...dropped.sentences.map((sentence) => `- Sentence: ${sentence}`), ...dropped.images.map((src) => `- Image: ${src}`)].join("\n")}` : ""}${history.length ? `\nThese sentences compare with how the product used to work. Rewrite each to state only how it works today (drop any mention of the old limit or behavior):\n${history.map((sentence) => `- ${sentence}`).join("\n")}` : ""}` },
       ];
       const completion = await chatCompletionWithRetry({
         model: process.env.RELEASE_DRAFT_MODEL || "gpt-4o",
@@ -188,8 +190,10 @@ export async function reviseArticleSections({ originalHtml, proposedCopy, releas
         throw new Error(`The generated "${heading}" update did not include its original heading. No live update was made.`);
       }
       dropped = findDroppedContent(currentSectionHtml, replacement, quotes);
-      if (!dropped.sentences.length && !dropped.images.length) break;
+      history = findNewHistoryPhrases(currentSectionHtml, replacement);
+      if (!dropped.sentences.length && !dropped.images.length && !history.length) break;
     }
+    if (history.length) console.warn(`⚠️  "${heading}" still compares with past behavior after a retry: ${history[0]}`);
     if (dropped.sentences.length || dropped.images.length) {
       const what = [
         ...dropped.sentences.slice(0, 3).map((sentence) => `"${sentence.length > 120 ? `${sentence.slice(0, 117)}..." ` : `${sentence}"`}`),
@@ -1771,7 +1775,7 @@ router.post("/create-new-article-draft", requireLocalAdmin, async (req, res) => 
       temperature: 0.3,
       max_tokens: 12000,
       messages: [
-        { role: "system", content: `You are the Hi Marley Help Center article writer. Return only complete HTML, with no JSON and no Markdown code fence. Write accurate customer-facing Zendesk HTML. Do not include the title as an HTML heading, mention a release, or invent product behavior, UI labels, or configuration steps. Follow this writer profile captured from the linked ChatGPT project:\n${JSON.stringify(profile, null, 2)}` },
+        { role: "system", content: `You are the Hi Marley Help Center article writer. Return only complete HTML, with no JSON and no Markdown code fence. Write accurate customer-facing Zendesk HTML. Do not include the title as an HTML heading, mention a release, or invent product behavior, UI labels, or configuration steps. ${NO_HISTORY_RULE} Follow this writer profile captured from the linked ChatGPT project:\n${JSON.stringify(profile, null, 2)}` },
         { role: "user", content: `Article title: ${title}\n\nWhy this article is needed:\n${reason || "Not supplied"}\n\nSuggested placement:\n${suggestedPlacement || "Not supplied"}\n\nRelated features:\n${Array.isArray(relatedFeatures) ? relatedFeatures.join(", ") : "Not supplied"}\n\nRelease notes:\n${releaseNotes}` },
       ],
     }, { label: `Drafting new article "${title}"`, maxTotalWaitMs: 240_000 });
@@ -2131,6 +2135,7 @@ HI MARLEY WRITING STYLE:
 - Match the article's exact formatting (bullets, numbered steps, bold labels, etc.)
 - Use **double asterisks** in proposedText for bold text, matching the article's existing bold patterns. Examples: **Q:** / **A:** for FAQ entries; **Term:** for defined terms; **Label** for bold callout labels. This renders as <strong> in Zendesk.
 - Maximum 3 proposedCopy entries — focus on what matters most
+- ${NO_HISTORY_RULE}
 
 TABLE DETECTION — IMPORTANT:
 - If the section being updated is an HTML table (e.g. a Request Field Breakdown, Response Fields table, API parameter table, or any tabular data), set "changeType": "table_update" instead of "update_text".

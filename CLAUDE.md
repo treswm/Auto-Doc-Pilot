@@ -205,6 +205,10 @@ The PDF/CSV export endpoints (`/api/scanners/export-full-pdf`, `/api/scanners/ex
 - Sharing: new Droplets are private to their owner, so each review Drop also gets one internal share link named "PM review" (Hi Marley sign-in only, never external). It is reused on re-runs and is the link shown in the app and the PDF. `REVIEW_DROP_SHARE=off` keeps Drops private.
 - Env: `REVIEW_DROPS=off` disables Drops entirely. `DROP_CLI` overrides the CLI path.
 
+**Submitting a review:** the Drop page jumps to "Submit your decision" after the last edit is decided. Submit sends a `review-decision` survey answer through `Drop.survey.submit` (reviewer, counts, denied edits + notes, full decisions JSON). Drop shows it on the Droplet's State tab and, by default, gives the owner an in-app "state changed" notification. A page cannot post a Drop comment itself (the comments API blocks calls from the page). Download reviewed HTML still works as a fallback.
+
+**Wording rule:** `lib/wording-rules.js` (`NO_HISTORY_RULE`) is in the analysis prompt, the section writer, and the new-article writer. Edits describe how the product works now and never mention a removed limit or past behavior. `findNewHistoryPhrases` checks the rewritten section and triggers one retry.
+
 ### Release Matching Accuracy
 
 - **Focused features:** each candidate article is analyzed against only the release features it was matched to (every feature from any step-1 recommendation whose search queries found it — `matchedFeatures` in `search-and-flag`), plus the titles of the other features. `lib/release-feature-match.js` slices the release notes per feature. If none can be located, the full notes are used and the model is told to be especially strict.
