@@ -25,6 +25,9 @@ import {
   searchArticles,
 } from "../lib/zendesk-api.js";
 import { getCurrentBrand } from "../config/zendesk.js";
+import { buildFocusedReleaseNotes, checkEditsMatchFeatures, isReasoningModel } from "../lib/release-feature-match.js";
+import { reviewDropsEnabled, createArticleReviewDrop, buildReviewIndexPdf } from "../lib/review-drop.js";
+import { normalizedHeading, articleHeadings, sectionRange, locateEditRange, findDroppedContent } from "../lib/article-sections.js";
 
 const router = express.Router();
 
@@ -88,41 +91,8 @@ function textFromHtml(html) {
     .trim();
 }
 
-function normalizedHeading(value) {
-  return String(value || "")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
-function articleHeadings(html) {
-  const headings = [];
-  const matcher = /<h([2-4])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
-  let match;
-  while ((match = matcher.exec(String(html || "")))) {
-    headings.push({
-      start: match.index,
-      end: matcher.lastIndex,
-      level: Number(match[1]),
-      text: normalizedHeading(match[2]),
-    });
-  }
-  return headings;
-}
-
-export function sectionRange(html, sectionName) {
-  const target = normalizedHeading(sectionName);
-  if (!target) return null;
-  const headings = articleHeadings(html);
-  const index = headings.findIndex((heading) => heading.text === target);
-  if (index === -1) return null;
-  const heading = headings[index];
-  const next = headings.slice(index + 1).find((candidate) => candidate.level <= heading.level);
-  return { start: heading.start, end: next ? next.start : String(html || "").length };
-}
+// Heading lookup + dropped-content checks live in lib/article-sections.js.
+export { sectionRange };
 
 export function assertRevisionPreservesStructure(originalHtml, revisedHtml) {
   const count = (headings) => headings.reduce((counts, heading) => {
@@ -172,38 +142,67 @@ function bodyHash(body) {
   return crypto.createHash("sha256").update(String(body || "")).digest("hex");
 }
 
-async function reviseArticleSections({ originalHtml, proposedCopy, releaseNotes, profile, articleTitle }) {
+// `changeLog` (optional) receives one entry per revised section — the exact
+// before/after HTML plus the edits applied — so a review Drop can be built.
+export async function reviseArticleSections({ originalHtml, proposedCopy, releaseNotes, profile, articleTitle, changeLog }) {
   let revisedHtml = originalHtml;
   const editsBySection = new Map();
   for (const edit of proposedCopy) {
-    const section = String(edit?.section || "").trim();
-    if (!section) throw new Error("A proposed edit is missing its target section.");
+    const named = String(edit?.section || "").trim();
+    if (!named) throw new Error("A proposed edit is missing its target section.");
+    // Group by the heading the edit actually resolves to, so two edits that name
+    // the same place differently are revised together in one pass.
+    const section = locateEditRange(originalHtml, named, [edit?.sourceQuote])?.heading || named;
     if (!editsBySection.has(section)) editsBySection.set(section, []);
     editsBySection.get(section).push(edit);
   }
 
   for (const [section, edits] of editsBySection) {
-    const range = sectionRange(revisedHtml, section);
-    if (!range) throw new Error(`Could not locate the "${section}" section in the current article. No live update was made.`);
+    const quotes = edits.map((edit) => edit.sourceQuote).filter(Boolean);
+    const range = locateEditRange(revisedHtml, section, quotes);
+    if (!range) throw new Error(`Could not locate the "${section}" section in the current article (no matching heading, and the quoted article text was not found). No live update was made.`);
+    const heading = range.heading;
     const currentSectionHtml = revisedHtml.slice(range.start, range.end);
-    const completion = await chatCompletionWithRetry({
-      model: process.env.RELEASE_DRAFT_MODEL || "gpt-4o",
-      temperature: 0.2,
-      max_tokens: 8000,
-      messages: [
-        { role: "system", content: `You are the Hi Marley Help Center article writer. Return only the complete revised HTML for the supplied article section, including its original heading. Do not return JSON or a Markdown code fence. Preserve all correct HTML, links, tables, and formatting in this section. Apply only the supported edits. Follow this writer profile:\n${JSON.stringify(profile, null, 2)}` },
-        { role: "user", content: `Article: ${articleTitle}\n\nRelease notes:\n${releaseNotes}\n\nTarget section: ${section}\n\nRequested edits:\n${JSON.stringify(edits, null, 2)}\n\nCurrent section HTML:\n${currentSectionHtml}` },
-      ],
-    }, { label: `Revising "${section}" in "${articleTitle}"`, maxTotalWaitMs: 240_000 });
-    if (completion.choices?.[0]?.finish_reason === "length") throw new Error(`The "${section}" update was too long to complete. No live update was made.`);
-    const replacement = extractHtmlResponse(completion.choices?.[0]?.message?.content);
-    assertSafeHtml(replacement, `"${section}" update`);
-    if (!sectionRange(replacement, section)) throw new Error(`The generated "${section}" update did not include its original heading. No live update was made.`);
+    const baseMessages = [
+      { role: "system", content: `You are the Hi Marley Help Center article writer. Return only the complete revised HTML for the supplied article section, including its original heading. Do not return JSON or a Markdown code fence. Preserve all correct HTML, links, images, tables, and formatting in this section. Apply only the supported edits. Keep every existing sentence and image unless an edit's sourceQuote marks that exact text for replacement. When a change applies only to some customers, case types, or channels, add a sentence or note instead of rewriting text that is still true for everyone else. Follow this writer profile:\n${JSON.stringify(profile, null, 2)}` },
+      { role: "user", content: `Article: ${articleTitle}\n\nRelease notes:\n${releaseNotes}\n\nTarget section: ${heading}${normalizedHeading(heading) !== normalizedHeading(section) ? ` (the edits call it "${section}")` : ""}\n\nRequested edits:\n${JSON.stringify(edits, null, 2)}\n\nCurrent section HTML:\n${currentSectionHtml}` },
+    ];
+    let replacement = null;
+    let dropped = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const messages = attempt === 0 ? baseMessages : [
+        ...baseMessages,
+        { role: "assistant", content: replacement },
+        { role: "user", content: `Your revision deleted existing content that no edit asked to change. Return the section again with these restored exactly, plus the requested edits:\n${[...dropped.sentences.map((sentence) => `- Sentence: ${sentence}`), ...dropped.images.map((src) => `- Image: ${src}`)].join("\n")}` },
+      ];
+      const completion = await chatCompletionWithRetry({
+        model: process.env.RELEASE_DRAFT_MODEL || "gpt-4o",
+        temperature: 0.2,
+        max_tokens: 8000,
+        messages,
+      }, { label: `Revising "${heading}" in "${articleTitle}"`, maxTotalWaitMs: 240_000 });
+      if (completion.choices?.[0]?.finish_reason === "length") throw new Error(`The "${heading}" update was too long to complete. No live update was made.`);
+      replacement = extractHtmlResponse(completion.choices?.[0]?.message?.content);
+      assertSafeHtml(replacement, `"${heading}" update`);
+      if (!articleHeadings(replacement).some((candidate) => candidate.text === normalizedHeading(heading))) {
+        throw new Error(`The generated "${heading}" update did not include its original heading. No live update was made.`);
+      }
+      dropped = findDroppedContent(currentSectionHtml, replacement, quotes);
+      if (!dropped.sentences.length && !dropped.images.length) break;
+    }
+    if (dropped.sentences.length || dropped.images.length) {
+      const what = [
+        ...dropped.sentences.slice(0, 3).map((sentence) => `"${sentence.length > 120 ? `${sentence.slice(0, 117)}..." ` : `${sentence}"`}`),
+        dropped.images.length ? `${dropped.images.length} image${dropped.images.length === 1 ? "" : "s"}` : "",
+      ].filter(Boolean).join("; ");
+      throw new Error(`Safety check stopped the "${heading}" update because it would delete existing text that no edit asked to change: ${what}. No live update was made.`);
+    }
     if (textFromHtml(currentSectionHtml).length && textFromHtml(replacement).length < textFromHtml(currentSectionHtml).length * 0.6) {
-      throw new Error(`Safety check stopped the "${section}" update because it removed too much of that section.`);
+      throw new Error(`Safety check stopped the "${heading}" update because it removed too much of that section.`);
     }
     revisedHtml = `${revisedHtml.slice(0, range.start)}${replacement}${revisedHtml.slice(range.end)}`;
     assertRevisionPreservesStructure(originalHtml, revisedHtml);
+    if (Array.isArray(changeLog)) changeLog.push({ section: heading, edits, before: currentSectionHtml, after: replacement });
   }
   return revisedHtml;
 }
@@ -1656,7 +1655,7 @@ router.post("/create-screenshot-draft", requireAuth, async (req, res) => {
  */
 router.post("/apply-existing-update", requireLocalAdmin, async (req, res) => {
   try {
-    const { articleId, specificImpact, proposedCopy, screenshotsToUpdate } = req.body || {};
+    const { articleId, specificImpact, proposedCopy, screenshotsToUpdate, releaseTitle } = req.body || {};
     if (!articleId) return res.status(400).json({ success: false, error: "articleId is required" });
     if (!Array.isArray(proposedCopy) || proposedCopy.length === 0) {
       return res.status(400).json({ success: false, error: "This recommendation has no proposed edits to draft." });
@@ -1669,12 +1668,14 @@ router.post("/apply-existing-update", requireLocalAdmin, async (req, res) => {
       return res.status(400).json({ success: false, error: "Safety check stopped the update because its article and release-note evidence could not be verified." });
     }
     const profile = loadArticleWriterProfile();
+    const sectionChanges = [];
     const body = await reviseArticleSections({
       originalHtml: original.body || "",
       proposedCopy,
       releaseNotes,
       profile,
       articleTitle: original.title,
+      changeLog: sectionChanges,
     });
     saveArticleBackup(original);
     // Do not overwrite a colleague's edit that happened while the AI prepared
@@ -1693,9 +1694,61 @@ router.post("/apply-existing-update", requireLocalAdmin, async (req, res) => {
     const brand = getCurrentBrand();
     const editUrl = `https://${subdomain}.zendesk.com/knowledge/articles/${original.id}?brand_id=${brand.id}`;
     console.log(`✅ Updated published article ${original.id}`);
-    res.json({ success: true, published: true, articleId: original.id, title: original.title, editUrl, htmlUrl: original.html_url || null });
+
+    // Additive: a per-article review Drop for the product manager. Publishing
+    // problems are reported back but never undo or fail the article update.
+    let reviewDrop = null;
+    let reviewDropError = null;
+    if (reviewDropsEnabled()) {
+      try {
+        const releaseLabel = String(releaseTitle || "").trim() || (req.session?.releaseVersion ? `Release ${req.session.releaseVersion}` : "");
+        reviewDrop = await createArticleReviewDrop({
+          article: original,
+          originalHtml: original.body || "",
+          sectionChanges,
+          releaseLabel,
+          editUrl,
+        });
+        reviewDrop.releaseLabel = releaseLabel;
+        req.session.reviewDrops = { ...(req.session.reviewDrops || {}), [String(original.id)]: reviewDrop };
+        console.log(`🔗 Review Drop for ${original.id}: ${reviewDrop.url}`);
+      } catch (dropErr) {
+        reviewDropError = dropErr.message;
+        console.warn(`⚠️  Review Drop not created for ${original.id}: ${dropErr.message}`);
+      }
+    }
+    res.json({ success: true, published: true, articleId: original.id, title: original.title, editUrl, htmlUrl: original.html_url || null, reviewDrop, reviewDropError });
   } catch (err) {
     console.error("apply-existing-update error:", err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/release-notes/review-drops-index-pdf
+ * Body: { articleIds: [..], releaseTitle? }
+ * Returns a PDF listing each updated article's title with its review Drop link.
+ * Links come from this session's own records, never from the request body.
+ */
+router.post("/review-drops-index-pdf", requireAuth, async (req, res) => {
+  try {
+    const stored = req.session?.reviewDrops || {};
+    const ids = Array.isArray(req.body?.articleIds) && req.body.articleIds.length
+      ? req.body.articleIds.map(String)
+      : Object.keys(stored);
+    const drops = ids.map((id) => stored[id]).filter(Boolean);
+    if (!drops.length) return res.status(404).json({ success: false, error: "No review Drops were created in this session." });
+    const releaseLabel = String(req.body?.releaseTitle || "").trim() || drops.find((drop) => drop.releaseLabel)?.releaseLabel || "";
+    const pdf = await buildReviewIndexPdf({ releaseLabel, drops });
+    const name = `${(releaseLabel || "article").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "article"}-review-links.pdf`;
+    const outDir = path.join(process.cwd(), "output", "review-drops");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, name), pdf);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+    res.send(pdf);
+  } catch (err) {
+    console.error("review-drops-index-pdf error:", err.message);
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -1989,20 +2042,14 @@ If nothing should be linked, return empty arrays. Never duplicate the same URL a
 export default router;
 
 /**
- * POST /api/release-notes/analyze-article-impact
- * Analyzes a specific article to determine which sections are affected by release notes
- * Body: { releaseNotes: string, articleTitle: string, articleContent: string }
- * Returns: { affectedSections: string, specificImpact: string }
+ * Per-article release analysis (used by the automated scan).
+ * Throws OpenAIError for API problems; returns the result object otherwise.
  */
-router.post("/analyze-article-impact", requireAuth, async (req, res) => {
-  try {
-    const { releaseNotes, articleTitle, articleContent, articleSectionName, articleCategoryName, articleImages, articleLastUpdated, analysisHints } = req.body;
-
+export async function analyzeArticleImpact({ releaseNotes, articleTitle, articleContent, articleSectionName, articleCategoryName, articleImages, articleLastUpdated, analysisHints, matchedFeatures, allFeatures } = {}) {
     if (!releaseNotes || !articleTitle || !articleContent) {
-      return res.status(400).json({
-        success: false,
-        error: "releaseNotes, articleTitle, and articleContent are required",
-      });
+      const err = new Error("releaseNotes, articleTitle, and articleContent are required");
+      err.status = 400;
+      throw err;
     }
 
     // Load product context rules
@@ -2027,6 +2074,9 @@ router.post("/analyze-article-impact", requireAuth, async (req, res) => {
     // from their first 8,000 characters where unrelated introductions dominate.
     const articleText = extractRelevantContent(articleContent, analysisHints || [], 8000);
 
+    // Show the model only the release features this article was matched to.
+    const focus = buildFocusedReleaseNotes(releaseNotes, matchedFeatures, allFeatures);
+
     console.log(`🔍 Analyzing article: "${articleTitle}"${rawArticleText.length > articleText.length ? ' (section-aware excerpt)' : ''}`);
 
     // Build image inventory block for user message (article-specific, so kept out of system prompt)
@@ -2047,7 +2097,10 @@ router.post("/analyze-article-impact", requireAuth, async (req, res) => {
 
 The article's category, section, and image inventory are provided in the user message. Use that context throughout your analysis.
 ${productContext}
-━━━ STEP 1: CATEGORY GATE (do this first) ━━━
+━━━ STEP 0: FEATURE FIT (do this first) ━━━
+The user message lists the release feature(s) matched to this article. Set "documentsFeature" to true ONLY if this article's subject IS that feature's functionality — the article explains how that specific feature, workflow, screen, field, or API works today. Sharing a word, an object (contacts, cases, templates, phone numbers), or a product area is NOT enough. An integration, migration, or API article is not affected by a web-app feature unless the feature text explicitly names that API, webhook, or integration. If documentsFeature is false, return alreadyCovered: true.
+
+━━━ STEP 1: CATEGORY GATE ━━━
 This release may contain multiple types of changes (e.g., UI changes AND API changes). You must evaluate this article ONLY against the features that match its category — not the entire release.
 
 Using the Article Location provided in the user message, apply these domain rules:
@@ -2062,9 +2115,9 @@ For each release feature you identified as potentially relevant in Step 1:
 - Find the SPECIFIC sentence, paragraph, or section in the article content that documents the functionality this feature changes.
 - If you CANNOT point to specific existing text that would need to change, this article does not need updating. Return alreadyCovered: true.
 - A vague topic overlap is NOT enough. The article must ACTUALLY DOCUMENT the specific thing the release changes.
-- ARTICLE AGE SIGNAL: The user message includes "Article Last Updated" when available. An article not updated in 12+ months is more likely to contain stale or incomplete descriptions of a feature — apply a slightly lower threshold when deciding if content is outdated. An article updated 2+ years ago that documents a feature area being changed should generally be flagged unless the specific text is clearly still accurate.
 - NO-OP RULE: Return alreadyCovered: true when the article already states the same behavior, even if you could make the wording sound newer. Never replace text merely to say "enhanced", "new", "improved", or "more effectively" unless the release notes name a concrete new behavior, option, field, workflow, or limitation that is absent or contradicted in the article.
 - NO REGRESSION RULE: Never replace a specific existing statement with a vaguer restatement. A proposed edit must add or correct a factual detail supported by the release notes.
+- SCOPE RULE: If the release change applies only to some customers, case types, lines of business, or channels (for example, only Service inquiries), and the article's existing text is still true for everyone else, propose an "add_paragraph" note that names who it applies to. Never rewrite or remove the existing text in that case.
 - SCREENSHOT RULE: Do not flag a screenshot based only on a feature's name or a generic claim that the UI may have changed. Flag it only when the release notes describe a visual, label, navigation, control, or workflow change that the screenshot is likely to show.
 
 ━━━ STEP 3: WRITE THE UPDATE (only if both gates pass) ━━━
@@ -2096,17 +2149,20 @@ SCREENSHOT GUIDANCE:
 
 Return ONLY a valid JSON object (no markdown, no code blocks):
 {
+  "documentsFeature": true,
+  "confidence": 0.0,
   "alreadyCovered": false,
   "affectedSections": "Specific section titles that need updating",
   "specificImpact": "1-2 sentences: what specific text in the article needs to change and exactly why",
   "proposedCopy": [
     {
-      "section": "The section heading or area where this change belongs",
+      "feature": "The exact title of the matched release feature this edit comes from",
+      "section": "Copy the exact heading text from the article that this change sits under (do not invent sub-headings)",
       "changeType": "update_text | add_to_list | new_section | add_paragraph",
       "instruction": "One sentence: exactly what to do",
       "proposedText": "Exact replacement or addition text in Hi Marley's style. Use \\n for line breaks. Use **double asterisks** for bold text (e.g., **Q:** and **A:** for FAQ entries, **Term:** for defined terms, or any bold label matching the article's existing formatting).",
       "sourceQuote": "An exact quote from the current article that is inaccurate or incomplete. Do not paraphrase.",
-      "releaseEvidence": "An exact quote from the release notes proving the changed behavior. Do not paraphrase."
+      "releaseEvidence": "An exact quote from that feature's release-note text proving the changed behavior. Do not paraphrase."
     }
   ],
   "screenshotsToUpdate": [
@@ -2119,18 +2175,17 @@ Return ONLY a valid JSON object (no markdown, no code blocks):
   ]
 }
 
-If alreadyCovered is true, return: { "alreadyCovered": true, "affectedSections": "", "specificImpact": "", "proposedCopy": [], "screenshotsToUpdate": [] }`;
+"confidence" is your honest probability (0.0–1.0) that a Help Center editor would agree this article needs these edits. Use below 0.5 when the link between the feature and the article is indirect.
+
+If alreadyCovered is true, return: { "documentsFeature": false, "confidence": 0, "alreadyCovered": true, "affectedSections": "", "specificImpact": "", "proposedCopy": [], "screenshotsToUpdate": [] }`;
 
     // Per-article context goes in the user message to keep the system prompt static and cacheable
     const locationContext = (articleCategoryName || articleSectionName)
       ? `Article Location: ${articleCategoryName || "Unknown"} > ${articleSectionName || "Unknown"}\nNote: Only update this article for release features that match its domain (e.g., an Integrations article is not affected by web app UI changes unless the release explicitly mentions API changes).\n`
       : "";
-    let ageContext = "";
-    if (articleLastUpdated) {
-      const ageMonths = Math.floor((Date.now() - new Date(articleLastUpdated)) / (1000 * 60 * 60 * 24 * 30.44));
-      const dateStr = new Date(articleLastUpdated).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-      ageContext = `Article Last Updated: ${dateStr} (${ageMonths} month${ageMonths !== 1 ? 's' : ''} ago)\n`;
-    }
+    // Article age is no longer sent to the model: it lowered the bar for flagging
+    // older articles and produced loosely related suggestions.
+    const ageContext = "";
     const contextBlock = locationContext || ageContext ? `${locationContext}${ageContext}\n` : "";
     const imagesSection = imageInventoryBlock ? `${imageInventoryBlock}\n` : "";
 
@@ -2150,10 +2205,10 @@ If alreadyCovered is true, return: { "alreadyCovered": true, "affectedSections":
           },
           {
             role: "user",
-            content: `${contextBlock}${imagesSection}Release Notes:\n${releaseNotes}\n\n---\n\nArticle: "${articleTitle}"\n\nContent:\n${articleText}`,
+            content: `${contextBlock}${imagesSection}${focus.text}\n\n---\n\nArticle: "${articleTitle}"\n\nContent:\n${articleText}`,
           },
         ],
-        temperature: 0.4,
+        temperature: 0.3,
         max_tokens: 2500,
       },
       { label: `Analyzing "${articleTitle}"` }
@@ -2206,6 +2261,36 @@ If alreadyCovered is true, return: { "alreadyCovered": true, "affectedSections":
       };
     }
 
+    const notCovered = { alreadyCovered: true, affectedSections: "", specificImpact: "", proposedCopy: [], screenshotsToUpdate: [] };
+    let rejection = null;
+    if (!analysis.alreadyCovered && analysis.documentsFeature === false) {
+      rejection = { stage: "feature-fit", reason: "the model judged that this article does not document the matched feature" };
+    }
+    if (!analysis.alreadyCovered && !rejection) {
+      const featureCheck = checkEditsMatchFeatures(analysis.proposedCopy, focus);
+      if (!featureCheck.ok) rejection = { stage: "feature-check", reason: featureCheck.reason };
+    }
+    let review = null;
+    if (!analysis.alreadyCovered && !rejection) {
+      review = await verifyArticleRecommendation({
+        articleTitle,
+        location: `${articleCategoryName || "Unknown"} > ${articleSectionName || "Unknown"}`,
+        articleText,
+        focus,
+        analysis,
+      });
+      if (review && !review.skipped && review.keep === false) {
+        rejection = { stage: "second-check", reason: review.reason || "the second check judged the link too weak" };
+      }
+    }
+    if (rejection) {
+      console.warn(`⚠️  Removed "${articleTitle}" (${rejection.stage}): ${rejection.reason}`);
+      analysis = { ...notCovered, documentsFeature: false };
+    }
+    const confidences = [analysis.confidence, review && !review.skipped ? review.confidence : null]
+      .map(Number).filter((value) => Number.isFinite(value) && value >= 0 && value <= 1);
+    const modelConfidence = analysis.alreadyCovered || !confidences.length ? null : Math.min(...confidences);
+
     const screenshotsToUpdate = Array.isArray(analysis.screenshotsToUpdate)
       ? analysis.screenshotsToUpdate
       : [];
@@ -2214,17 +2299,86 @@ If alreadyCovered is true, return: { "alreadyCovered": true, "affectedSections":
       console.log(`   📸 AI flagged ${screenshotsToUpdate.length} screenshot(s) in "${articleTitle}" for updating`);
     }
 
-    res.json({
+    return {
       success: true,
       alreadyCovered: analysis.alreadyCovered ?? true,
       affectedSections: analysis.affectedSections || "",
       specificImpact: analysis.specificImpact || "",
       proposedCopy: analysis.proposedCopy || [],
       screenshotsToUpdate,
+      documentsFeature: analysis.documentsFeature ?? null,
+      modelConfidence,
+      featureFocus: { usedFallback: focus.usedFallback, matchedFeatures: focus.matched.map((feature) => feature.title) },
+      review: review ? { model: review.model, keep: review.keep, confidence: review.confidence, reason: review.reason, skipped: !!review.skipped } : null,
+      rejection,
       truncated,
       parseError,
-    });
+    };
+}
+
+/**
+ * Skeptical second check on an article the first pass wants to edit. Uses a
+ * stronger model (RELEASE_VERIFY_MODEL, default gpt-5.5; "off" disables).
+ * Only runs on flagged articles, so it adds a handful of calls per scan.
+ */
+async function verifyArticleRecommendation({ articleTitle, location, articleText, focus, analysis }) {
+  const model = String(process.env.RELEASE_VERIFY_MODEL || "gpt-5.5").trim();
+  if (!model || /^(off|none|false|0)$/i.test(model)) return null;
+  const features = focus.usedFallback
+    ? "No specific feature was matched; the first pass chose from the full release notes."
+    : focus.matched.map((feature) => `### ${feature.title}\n${feature.text}`).join("\n\n");
+  const edits = (analysis.proposedCopy || []).map((edit, index) =>
+    `${index + 1}. Feature: ${edit.feature || "(none)"}\n   Section: ${edit.section}\n   Instruction: ${edit.instruction}\n   Article currently says: "${edit.sourceQuote}"\n   Release notes say: "${edit.releaseEvidence}"\n   Proposed text: ${edit.proposedText}`).join("\n\n");
+  const body = {
+    model,
+    response_format: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content: `You are a skeptical senior editor for the Hi Marley Help Center (an insurance communication platform). A first-pass assistant wants to edit a Help Center article because of a product release. Your job is to stop edits that attach a release feature to an article that does not really document it.
+
+Keep the recommendation only if BOTH are true:
+1. The article's subject IS the released feature's functionality (it explains how that feature, screen, workflow, field, or API works today). Sharing a word, an object (contacts, cases, templates, phone numbers), or a product area is not enough. Integration, migration, SFTP, webhook, and API articles are only affected when the feature text explicitly names that API, webhook, or integration.
+2. Without the edit, a reader of this article would be misled or miss something they need about the change.
+
+Return ONLY JSON: {"keep": true|false, "confidence": 0.0-1.0, "reason": "one plain-English sentence"}`,
+      },
+      {
+        role: "user",
+        content: `Article: "${articleTitle}"\nLocation: ${location}\n\nRELEASE FEATURE(S):\n${features}\n\nPROPOSED EDITS:\n${edits}\n\nARTICLE CONTENT (excerpt):\n${articleText}`,
+      },
+    ],
+  };
+  if (isReasoningModel(model)) {
+    body.max_completion_tokens = 4000;
+    body.reasoning_effort = process.env.RELEASE_VERIFY_EFFORT || "medium";
+  } else {
+    body.temperature = 0.2;
+    body.max_tokens = 400;
+  }
+  try {
+    const data = await chatCompletionWithRetry(body, { label: `Second check "${articleTitle}"` });
+    const parsed = JSON.parse(String(data.choices?.[0]?.message?.content || "{}").replace(/^```json\n?|\n?```$/g, ""));
+    return { model, keep: parsed.keep !== false, confidence: Number(parsed.confidence), reason: String(parsed.reason || "") };
   } catch (err) {
+    if (err instanceof OpenAIError && err.fatal) throw err;
+    console.warn(`⚠️  Second check skipped for "${articleTitle}": ${err.message}`);
+    return { model, keep: true, skipped: true, confidence: null, reason: `Second check could not run: ${err.message}` };
+  }
+}
+
+/**
+ * POST /api/release-notes/analyze-article-impact
+ * Body: { releaseNotes, articleTitle, articleContent, articleSectionName, articleCategoryName,
+ *         articleImages, analysisHints, matchedFeatures, allFeatures }
+ */
+router.post("/analyze-article-impact", requireAuth, async (req, res) => {
+  try {
+    res.json(await analyzeArticleImpact(req.body || {}));
+  } catch (err) {
+    if (err.status === 400 && !(err instanceof OpenAIError)) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
     console.error("Error analyzing article impact:", err.message);
     if (err instanceof OpenAIError) {
       // Pass the real cause through (429 rate limit / quota, 502 upstream) with flags the

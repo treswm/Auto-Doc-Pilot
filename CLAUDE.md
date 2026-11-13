@@ -191,10 +191,38 @@ The PDF/CSV export endpoints (`/api/scanners/export-full-pdf`, `/api/scanners/ex
 - `POST /api/release-notes/analyze-article-impact` analyzes each article as full plain text. It returns `alreadyCovered` (filter out), `specificImpact` (article-specific reason), `affectedSections`, and `proposedCopy` (exact suggested edits in Hi Marley's voice).
 - After per-article analysis, `specificImpact` **overrides** the generic pre-match `reason` so every article in the results has a unique, accurate description rather than a copy of the same recommendation.
 - `api/scanners.js` `search-and-flag` fetches section + category names from Zendesk at the start of each scan and passes them to `analyze-article-impact` as `articleSectionName` / `articleCategoryName`. This gives the AI explicit context (e.g. "Integrations > Contact API Actions") to make accurate relevance decisions without needing a hard-coded exclusion list.
-- `analyze-article-impact` runs on `gpt-4o-mini` by default (set `RELEASE_ANALYSIS_MODEL=gpt-4o` to switch back). It is called once per candidate article, so it goes through `lib/openai-retry.js`, which waits out OpenAI rate limits (429) and transient 5xx errors instead of failing the article. Errors come back as `{ error, code, retryable, fatal }`; a `fatal` error (no quota, bad key) stops the scan early.
+- `analyze-article-impact` runs on `gpt-4o` by default (`RELEASE_ANALYSIS_MODEL` overrides it) at temperature 0.3. `OPENAI_MODEL` only affects translation. It is called once per candidate article, so it goes through `lib/openai-retry.js`, which waits out OpenAI rate limits (429) and transient 5xx errors instead of failing the article. Errors come back as `{ error, code, retryable, fatal }`; a `fatal` error (no quota, bad key) stops the scan early.
 - Articles that could not be analyzed are tracked as `analysisFailed`, **not** `alreadyCovered` — they appear in Scan Warnings (with OpenAI's actual error) and in the run log's `articlesFailedAnalysis`, and are never reported as "already covered".
 - Release notes (Web App Releases, Mobile App Releases, New and Notable) are excluded from the scan by `lib/release-notes-filter.js`. Zendesk search can't exclude a section, so `searchExcludingReleaseNotes()` in `api/scanners.js` over-fetches 100 results per query, drops release notes, then applies the per-query limit — otherwise release notes crowd real articles out of the top results. If those sections are ever recreated, update the IDs in that file (a name-based fallback catches most cases).
 - Two AI knowledge files accumulate learning over time — see **AI Learning & Context** section below.
+
+### PM Review Drops (per-article)
+
+- After `apply-existing-update` publishes an edit to an **existing** article, `lib/review-drop.js` builds a self-contained review page and publishes it with the Hi Marley `drop` CLI (`~/.drop/bin/drop`, must be installed and logged in). New-article drafts never get a Drop.
+- `reviseArticleSections` records each revised section's exact before/after HTML (`changeLog`); the Drop shows one step per proposed edit with Approve/Deny, and exports the **original** article with only approved sections applied (a section with mixed decisions stays original and is flagged for a manual edit). The downloaded `<slug>-reviewed.html` holds the decisions table, the final body between `APPROVED ARTICLE BODY START/END` markers, and machine-readable JSON in `#review-decisions`.
+- "Apply selected updates now" then downloads a PDF index (`POST /api/release-notes/review-drops-index-pdf`) listing each article title with its Drop link; copies of the pages and PDF are saved in `output/review-drops/`.
+- Slugs are `adp-<release>-<articleId>`, so re-running an article for the same release updates the same Drop. Drop failures never fail or undo the article update.
+- Sharing: new Droplets are private to their owner, so each review Drop also gets one internal share link named "PM review" (Hi Marley sign-in only, never external). It is reused on re-runs and is the link shown in the app and the PDF. `REVIEW_DROP_SHARE=off` keeps Drops private.
+- Env: `REVIEW_DROPS=off` disables Drops entirely. `DROP_CLI` overrides the CLI path.
+
+### Release Matching Accuracy
+
+- **Focused features:** each candidate article is analyzed against only the release features it was matched to (every feature from any step-1 recommendation whose search queries found it — `matchedFeatures` in `search-and-flag`), plus the titles of the other features. `lib/release-feature-match.js` slices the release notes per feature. If none can be located, the full notes are used and the model is told to be especially strict.
+- **Feature fit first:** the model must answer `documentsFeature` (does this article actually document the feature?) and give a `confidence` score; every proposed edit must name its `feature`. Article age is no longer sent to the model.
+- **Code check:** `checkEditsMatchFeatures` rejects any edit whose feature wasn't matched to the article, or whose release quote isn't from that feature's text.
+- **Second check:** flagged articles only get a skeptical review by a stronger model (`RELEASE_VERIFY_MODEL`, default `gpt-5.5` with `RELEASE_VERIFY_EFFORT=medium`; set `off` to disable). Its confidence is combined (lower of the two). If the second check errors, the suggestion is kept and the error logged.
+- **Low confidence:** matches below `RELEASE_MIN_CONFIDENCE` (default 0.5) are held back and listed in the scan warnings, as are removals by the checks (also in the run log: `removedByChecks`, `heldBackLowConfidence`).
+- **Learning from PMs:** `node scripts/learn-from-pm-reviews.js <file>-reviewed.html [--apply]` turns denied edits into product-context rules and negative training examples (preview without `--apply`; never duplicates).
+- Manual Mode (`buildBatchArticleMessages`) still uses the older single-pass prompt.
+
+### Applying Edits to Live Articles (section lookup)
+`reviseArticleSections` (api/release-notes.js) finds each edit's target with `locateEditRange` in `lib/article-sections.js`:
+- Reads `<h1>`–`<h6>` headings (many articles use `<h1>` for sections); empty spacer headings (`<h2> </h2>`) are ignored as boundaries.
+- Heading match order: exact → same words ignoring punctuation → one contains the other → close word overlap (light stemming). Ambiguous matches return nothing.
+- If the named section doesn't exist, the block containing the edit's exact `sourceQuote` is used. Inside a long section with sub-headings, the range narrows to the sub-part holding the quote.
+- After the AI rewrites a section, `findDroppedContent` checks no existing sentence or image disappeared unless an edit's `sourceQuote` marked it for replacement. On a miss it retries once with the missing text listed, then stops with a message quoting what would have been deleted.
+- The analysis prompt has a SCOPE RULE: changes that apply only to some customers/case types (e.g. Service only) must be added as a note, not by rewriting text that's still true for everyone else. (Release 2.91 "Org Settings" tripped the safety check this way.)
+Tests: `test/article-sections.test.js`.
 
 ### Translation Tab
 
@@ -320,7 +348,10 @@ SESSION_SECRET
 
 Optional:
 ```
-RELEASE_ANALYSIS_MODEL       # model for per-article release analysis (default "gpt-4o-mini")
+RELEASE_ANALYSIS_MODEL       # model for per-article release analysis (default "gpt-4o")
+RELEASE_VERIFY_MODEL         # stronger model for the second check on flagged articles (default "gpt-5.5"; "off" disables)
+RELEASE_VERIFY_EFFORT        # reasoning effort for that check (default "medium")
+RELEASE_MIN_CONFIDENCE       # hold back matches below this confidence (default 0.5)
 ```
 
 ### ES Modules

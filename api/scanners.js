@@ -369,6 +369,9 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
         .filter(({ score }) => score > 0)
         .sort((left, right) => right.score - left.score);
       const recommendation = candidates[0]?.rec || null;
+      // Every feature from any recommendation whose search queries found this
+      // article — these are the only features the per-article check may use.
+      const matchedFeatures = [...new Set(candidates.flatMap(({ rec }) => rec.relatedFeatures || []))];
 
       return {
         ...a,
@@ -377,6 +380,7 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
         // reason and sectionToUpdate are placeholder — overridden by per-article analysis
         reason: recommendation?.reason || null,
         affectedFeatures: recommendation?.relatedFeatures || [],
+        matchedFeatures,
         action: recommendation?.action || null,
         sectionToUpdate: recommendation?.sectionToUpdate || null,
         suggestedPlacement: recommendation?.suggestedPlacement || null,
@@ -391,6 +395,7 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
     const releaseNotes = req.session?.releaseNotes || '';
 
     const scanWarnings = [];
+    const reviewRemovals = [];
 
     // ── Phase 1: Fetch all article content from Zendesk in parallel ──────────
     console.log(`📥 Fetching content for ${enrichedArticles.length} article(s) from Zendesk...`);
@@ -475,6 +480,8 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
             articleCategoryName,
             articleImages,
             articleLastUpdated: article.updated_at || null,
+            matchedFeatures: article.matchedFeatures || [],
+            allFeatures: affectedFeatures || [],
             analysisHints: [
               ...(article.affectedFeatures || []),
               ...(Array.isArray(article.sectionToUpdate) ? article.sectionToUpdate : [article.sectionToUpdate]),
@@ -499,6 +506,11 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
           }
 
           article.alreadyCovered = analysisData.alreadyCovered || false;
+          article.modelConfidence = analysisData.modelConfidence ?? null;
+          article.secondCheck = analysisData.review || null;
+          if (analysisData.rejection && ['feature-check', 'second-check'].includes(analysisData.rejection.stage)) {
+            reviewRemovals.push({ id: article.id, title: article.title, stage: analysisData.rejection.stage, reason: analysisData.rejection.reason });
+          }
 
           if (article.alreadyCovered) {
             console.log(`✓ Not relevant: "${article.title}" — filtering out`);
@@ -557,7 +569,14 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
     // Filter out articles where content already covers the release changes.
     // Articles that failed analysis are tracked separately — they were never assessed.
     const failedCount = enrichedArticles.filter(a => a.analysisFailed).length;
-    const actionableArticles = enrichedArticles.filter(a => !a.alreadyCovered && !a.analysisFailed);
+    // Low-confidence matches are held back (and listed in the warnings) instead of
+    // shown as edits. RELEASE_MIN_CONFIDENCE sets the bar (default 0.5).
+    const minConfidence = Number.isFinite(Number(process.env.RELEASE_MIN_CONFIDENCE)) && process.env.RELEASE_MIN_CONFIDENCE !== ''
+      ? Number(process.env.RELEASE_MIN_CONFIDENCE) : 0.5;
+    const lowConfidence = enrichedArticles.filter(a => !a.alreadyCovered && !a.analysisFailed
+      && typeof a.modelConfidence === 'number' && a.modelConfidence < minConfidence);
+    lowConfidence.forEach(a => { a.lowConfidence = true; });
+    const actionableArticles = enrichedArticles.filter(a => !a.alreadyCovered && !a.analysisFailed && !a.lowConfidence);
     const alreadyCoveredCount = enrichedArticles.filter(a => a.alreadyCovered).length;
     if (alreadyCoveredCount > 0) {
       console.log(`✓ Filtered out ${alreadyCoveredCount} already-covered article(s)`);
@@ -568,8 +587,16 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
       scanWarnings.unshift(`${failedCount} of ${enrichedArticles.length} articles could not be analyzed, so these results are incomplete. Re-run the scan once the errors below are resolved.`);
     }
 
-    // Compute confidence scores and sort actionable articles (highest confidence first)
-    actionableArticles.forEach(a => { a.confidence = computeArticleConfidence(a); });
+    if (lowConfidence.length) {
+      scanWarnings.push(`ℹ️ ${lowConfidence.length} low-confidence match${lowConfidence.length === 1 ? ' was' : 'es were'} held back (below ${minConfidence}): ${lowConfidence.map(a => `"${a.title}" (${a.modelConfidence.toFixed(2)})`).join(', ')}`);
+    }
+    if (reviewRemovals.length) {
+      scanWarnings.push(`ℹ️ The feature checks removed ${reviewRemovals.length} suggestion${reviewRemovals.length === 1 ? '' : 's'}: ${reviewRemovals.map(r => `"${r.title}" — ${r.reason}`).join('; ')}`);
+    }
+
+    // Confidence: the model's own score (the lower of first pass and second check)
+    // when available; the older heuristic score otherwise. Highest first.
+    actionableArticles.forEach(a => { a.confidence = typeof a.modelConfidence === 'number' ? a.modelConfidence : computeArticleConfidence(a); });
     actionableArticles.sort((a, b) => b.confidence - a.confidence);
 
     // Store actionable articles and warnings in session
@@ -632,6 +659,8 @@ router.post("/search-and-flag", requireAuth, async (req, res) => {
         relatedFeatures: r.relatedFeatures,
       })),
       unflaggedFeatures: unflaggedFeatures.map(u => u.title),
+      removedByChecks: reviewRemovals,
+      heldBackLowConfidence: lowConfidence.map(a => ({ id: a.id, title: a.title, confidence: a.modelConfidence })),
       warnings: scanWarnings,
     });
 

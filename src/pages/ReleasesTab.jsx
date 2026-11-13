@@ -164,16 +164,38 @@ function ReleasesTab({ user }) {
     try {
       const res = await fetch('/api/release-notes/apply-existing-update', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ articleId: article.id, specificImpact: article.specificImpact || article.reason, proposedCopy: article.proposedCopy, screenshotsToUpdate: article.screenshotsToUpdate || [] }),
+        body: JSON.stringify({ articleId: article.id, specificImpact: article.specificImpact || article.reason, proposedCopy: article.proposedCopy, screenshotsToUpdate: article.screenshotsToUpdate || [], releaseTitle: releaseTitle || '' }),
       })
       const data = await res.json()
       if (!data.success) throw new Error(data.error || 'Failed to update the Zendesk article')
       setArticleDrafts(prev => ({ ...prev, [article.id]: data }))
+      if (data.reviewDropError) window.alert(`The article was updated, but its PM review Drop was not created: ${data.reviewDropError}`)
     } catch (err) {
       window.alert(`Could not update the article: ${err.message}`)
     } finally {
       setArticleDraftLoading(prev => ({ ...prev, [article.id]: false }))
     }
+  }
+
+  // Downloads a PDF listing each updated article with its review Drop link.
+  const downloadReviewIndexPdf = async (articleIds) => {
+    const res = await fetch('/api/release-notes/review-drops-index-pdf', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+      body: JSON.stringify({ articleIds, releaseTitle: releaseTitle || '' }),
+    })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data.error || 'Could not build the review links PDF')
+    }
+    const blob = await res.blob()
+    const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = match ? match[1] : 'article-review-links.pdf'
+    document.body.appendChild(link)
+    link.click()
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove() }, 1000)
   }
 
   const handleCreateAllDrafts = async () => {
@@ -202,17 +224,23 @@ function ReleasesTab({ user }) {
     setBulkDraftResult(null)
     const created = []
     const failures = []
+    const reviewDrops = []
+    const reviewDropFailures = []
+    let reviewPdfError = null
     try {
       for (const article of updateCandidates) {
         try {
           const res = await fetch('/api/release-notes/apply-existing-update', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-            body: JSON.stringify({ articleId: article.id, specificImpact: article.specificImpact || article.reason, proposedCopy: article.proposedCopy, screenshotsToUpdate: article.screenshotsToUpdate || [] }),
+            body: JSON.stringify({ articleId: article.id, specificImpact: article.specificImpact || article.reason, proposedCopy: article.proposedCopy, screenshotsToUpdate: article.screenshotsToUpdate || [], releaseTitle: releaseTitle || '' }),
           })
           const data = await res.json()
           if (!data.success) throw new Error(data.error || 'Update failed')
           setArticleDrafts(prev => ({ ...prev, [article.id]: data }))
           created.push(data)
+          // Review Drops are only made for edits to existing articles, never for new-article drafts.
+          if (data.reviewDrop?.url) reviewDrops.push(data.reviewDrop)
+          else if (data.reviewDropError) reviewDropFailures.push(`${data.title || article.title}: ${data.reviewDropError}`)
         } catch (err) { failures.push(`${article.title}: ${err.message}`) }
       }
       for (const rec of canIncludeNew ? createNewArticles : []) {
@@ -226,8 +254,12 @@ function ReleasesTab({ user }) {
           created.push(data)
         } catch (err) { failures.push(`${rec.title}: ${err.message}`) }
       }
+      if (reviewDrops.length) {
+        try { await downloadReviewIndexPdf(reviewDrops.map(drop => drop.articleId)) }
+        catch (err) { reviewPdfError = err.message }
+      }
     } finally {
-      setBulkDraftResult({ created, failures, skippedNew: createNewArticles.length >= 10 })
+      setBulkDraftResult({ created, failures, skippedNew: createNewArticles.length >= 10, reviewDrops, reviewDropFailures, reviewPdfError })
       setBulkDraftLoading(false)
     }
   }
@@ -1190,6 +1222,19 @@ function ReleasesTab({ user }) {
               <p><strong>Update run complete:</strong> {bulkDraftResult.created.length} article action{bulkDraftResult.created.length === 1 ? '' : 's'} completed{bulkDraftResult.failures.length ? `; ${bulkDraftResult.failures.length} failed.` : '.'}</p>
               {bulkDraftResult.created.map(draft => <p key={draft.articleId}><a href={draft.editUrl} target="_blank" rel="noopener noreferrer">Open {draft.title} ↗</a></p>)}
               {bulkDraftResult.failures.map((failure, index) => <p key={index}>⚠️ {failure}</p>)}
+              {bulkDraftResult.reviewDrops?.length > 0 && (
+                <div style={{ marginTop: '0.75rem' }}>
+                  <p><strong>Review Drops for product managers</strong> — send each link to the article's PM. They approve or deny each edit, then send back the reviewed HTML file.</p>
+                  {bulkDraftResult.reviewDrops.map(drop => (
+                    <p key={drop.slug}>🔗 <a href={drop.url} target="_blank" rel="noopener noreferrer">{drop.title}</a> — {drop.editCount} edit{drop.editCount === 1 ? '' : 's'}</p>
+                  ))}
+                  <button className="btn btn-primary btn-sm" onClick={() => downloadReviewIndexPdf(bulkDraftResult.reviewDrops.map(drop => drop.articleId)).catch(err => window.alert(err.message))}>
+                    📄 Download review links PDF
+                  </button>
+                  {bulkDraftResult.reviewPdfError && <p>⚠️ Review links PDF: {bulkDraftResult.reviewPdfError}</p>}
+                </div>
+              )}
+              {bulkDraftResult.reviewDropFailures?.map((failure, index) => <p key={`drop-${index}`}>⚠️ Review Drop not created — {failure}</p>)}
             </div>
           )}
           {/* ── New Articles to Create (shown above articles-to-update) ──── */}
@@ -1724,6 +1769,17 @@ function ReleasesTab({ user }) {
                         {articleDraftLoading[article.id] ? 'Updating article…' : '⚡ Update live article now'}
                       </button>
                     ) : null}
+                    {articleDrafts[article.id]?.reviewDrop?.url && (
+                      <a
+                        href={articleDrafts[article.id].reviewDrop.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-primary btn-sm"
+                        title="Send this link to the product manager to approve or deny each edit"
+                      >
+                        🔗 PM review Drop ↗
+                      </a>
+                    )}
                     <button
                       className="btn btn-primary btn-sm"
                       onClick={() => updateArticleStatus(article.id, 'updated')}
