@@ -26,7 +26,7 @@ import {
 } from "../lib/zendesk-api.js";
 import { getCurrentBrand } from "../config/zendesk.js";
 import { buildFocusedReleaseNotes, checkEditsMatchFeatures, isReasoningModel } from "../lib/release-feature-match.js";
-import { reviewDropsEnabled, createArticleReviewDrop, buildReviewIndexPdf } from "../lib/review-drop.js";
+import { reviewDropsEnabled, createArticleReviewDrop, createReviewIndexDrop } from "../lib/review-drop.js";
 import { NO_HISTORY_RULE, findNewHistoryPhrases } from "../lib/wording-rules.js";
 import { normalizedHeading, articleHeadings, sectionRange, locateEditRange, findDroppedContent } from "../lib/article-sections.js";
 
@@ -1729,12 +1729,13 @@ router.post("/apply-existing-update", requireLocalAdmin, async (req, res) => {
 });
 
 /**
- * POST /api/release-notes/review-drops-index-pdf
+ * POST /api/release-notes/review-drops-index
  * Body: { articleIds: [..], releaseTitle? }
- * Returns a PDF listing each updated article's title with its review Drop link.
- * Links come from this session's own records, never from the request body.
+ * Publishes (or updates) the release's master review index Drop: one row per
+ * article with its live article and review Drop, plus each submitted review.
+ * Rows come from this session's own records, never from the request body.
  */
-router.post("/review-drops-index-pdf", requireAuth, async (req, res) => {
+router.post("/review-drops-index", requireLocalAdmin, async (req, res) => {
   try {
     const stored = req.session?.reviewDrops || {};
     const ids = Array.isArray(req.body?.articleIds) && req.body.articleIds.length
@@ -1743,16 +1744,11 @@ router.post("/review-drops-index-pdf", requireAuth, async (req, res) => {
     const drops = ids.map((id) => stored[id]).filter(Boolean);
     if (!drops.length) return res.status(404).json({ success: false, error: "No review Drops were created in this session." });
     const releaseLabel = String(req.body?.releaseTitle || "").trim() || drops.find((drop) => drop.releaseLabel)?.releaseLabel || "";
-    const pdf = await buildReviewIndexPdf({ releaseLabel, drops });
-    const name = `${(releaseLabel || "article").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "article"}-review-links.pdf`;
-    const outDir = path.join(process.cwd(), "output", "review-drops");
-    fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, name), pdf);
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
-    res.send(pdf);
+    const index = await createReviewIndexDrop({ releaseLabel, drops });
+    console.log(`🔗 Review index Drop (${index.count} articles): ${index.url}`);
+    res.json({ success: true, url: index.url, slug: index.slug, count: index.count, shareError: index.shareError || null });
   } catch (err) {
-    console.error("review-drops-index-pdf error:", err.message);
+    console.error("review-drops-index error:", err.message);
     res.status(500).json({ success: false, error: err.message });
   }
 });

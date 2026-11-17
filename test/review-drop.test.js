@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildReviewData, buildReviewDropHtml, buildReviewIndexPdf, countEdits, reviewDropSlug, reviewDropsEnabled } from '../lib/review-drop.js';
+import { buildReviewData, buildReviewDropHtml, buildReviewIndexHtml, reviewIndexSlug, countEdits, reviewDropSlug, reviewDropsEnabled } from '../lib/review-drop.js';
 
 const base = '<h2>Intro</h2><p>Hello.</p><h2>Setup</h2><p>Old step.</p>';
 const sectionChanges = [{
@@ -35,9 +35,25 @@ test('page embeds data without letting article content close the script tag', ()
   assert.match(html, /<title>Review: &lt;\/script&gt;&lt;b&gt;x<\/title>/);
 });
 
-test('PDF index builds', async () => {
-  const pdf = await buildReviewIndexPdf({ releaseLabel: 'Release 1', drops: [{ title: 'A', url: 'https://drop.example/view/a', editCount: 2 }] });
-  assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
+test('index Drop lists each article with live article and review Drop links, and reads submitted reviews', () => {
+  const html = buildReviewIndexHtml({ releaseLabel: 'Release 1', drops: [
+    { slug: 'adp-release-1-7', title: 'Auto </script> Replies', articleUrl: 'https://hc/a/7', url: 'https://drop.example/a?token=x', editCount: 2 },
+  ] });
+  assert.match(html, /<meta name="drop-sdk-capabilities" content="state:read">/);
+  assert.match(html, /<th>Article title<\/th><th>Live article<\/th><th>Review Drop<\/th>/);
+  assert.match(html, /Drop\.shared\.get\("review-result", \{ droplet: row\.slug \}\)/);
+  const json = JSON.parse(html.split('<script type="application/json" id="index-data">')[1].split('</script>')[0]);
+  assert.equal(json.rows[0].title, 'Auto </script> Replies');
+  assert.equal(json.rows[0].url, 'https://drop.example/a?token=x');
+  assert.equal(reviewIndexSlug('Release 2.91'), 'adp-release-2-91-reviews');
+});
+
+test('denying an edit asks for an alternative, and submit shares the result for the index', () => {
+  const data = buildReviewData({ article: { id: 1, title: 'A' }, originalHtml: base, sectionChanges, slug: 's' });
+  const html = buildReviewDropHtml(data);
+  assert.match(html, /Is there any alternative edit that should go here and\/or different wording you\\u2019d prefer\?/);
+  assert.match(html, /Drop\.shared\.set\("review-result", shared\)/);
+  assert.match(html, /alternative: decisionOf\(s\.edit\) === "denied"/);
 });
 
 test('REVIEW_DROPS=off disables Drops', () => {
@@ -71,4 +87,17 @@ test('Drop page uses "Submit your decision", submits a survey, and jumps there a
   assert.match(html, /id="submit"[^>]*>Submit your decision</);
   assert.match(html, /Drop\.survey\.submit\("review-decision"/);
   assert.match(html, /setTimeout\(goToSubmit, 220\)/);
+});
+
+test("release tag and Space for review Drops", async () => {
+  const { releaseTag, reviewDropSpace } = await import("../lib/review-drop.js");
+  assert.equal(releaseTag("Release 2.91"), "2-91");
+  assert.equal(releaseTag("2.100.1 hotfix"), "2-100-1");
+  assert.equal(releaseTag("Winter launch"), "winter-launch");
+  const saved = process.env.REVIEW_DROP_SPACE;
+  delete process.env.REVIEW_DROP_SPACE;
+  assert.equal(reviewDropSpace(), "release-documentation-updates");
+  process.env.REVIEW_DROP_SPACE = "off";
+  assert.equal(reviewDropSpace(), "");
+  if (saved === undefined) delete process.env.REVIEW_DROP_SPACE; else process.env.REVIEW_DROP_SPACE = saved;
 });

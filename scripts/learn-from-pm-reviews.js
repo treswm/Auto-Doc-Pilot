@@ -47,7 +47,8 @@ export function lessonsFromReview(review) {
     .map((edit) => {
       const feature = edit.feature || "(feature not recorded)";
       const note = String(edit.note || "").trim();
-      const why = note || "The product manager denied this edit during review (no note given).";
+      const alternative = String(edit.alternative || "").trim();
+      const why = (note || "The product manager denied this edit during review (no note given).") + (alternative ? ` Preferred instead: "${alternative}".` : "");
       return {
         rule: `PM review, Release ${release}: an edit to "${review.articleTitle}" (section "${edit.section}") based on the release feature "${feature}" was denied. Reason: ${why} Do not propose this kind of edit to this article unless the release notes explicitly describe a change to what this article documents.`,
         example: {

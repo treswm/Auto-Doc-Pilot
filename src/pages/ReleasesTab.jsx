@@ -177,25 +177,15 @@ function ReleasesTab({ user }) {
     }
   }
 
-  // Downloads a PDF listing each updated article with its review Drop link.
-  const downloadReviewIndexPdf = async (articleIds) => {
-    const res = await fetch('/api/release-notes/review-drops-index-pdf', {
+  // Publishes (or updates) the master review index Drop for these articles and returns its link.
+  const createReviewIndexDrop = async (articleIds) => {
+    const res = await fetch('/api/release-notes/review-drops-index', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
       body: JSON.stringify({ articleIds, releaseTitle: releaseTitle || '' }),
     })
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}))
-      throw new Error(data.error || 'Could not build the review links PDF')
-    }
-    const blob = await res.blob()
-    const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = match ? match[1] : 'article-review-links.pdf'
-    document.body.appendChild(link)
-    link.click()
-    setTimeout(() => { URL.revokeObjectURL(url); link.remove() }, 1000)
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.success) throw new Error(data.error || 'Could not publish the review index Drop')
+    return data
   }
 
   const handleCreateAllDrafts = async () => {
@@ -226,7 +216,8 @@ function ReleasesTab({ user }) {
     const failures = []
     const reviewDrops = []
     const reviewDropFailures = []
-    let reviewPdfError = null
+    let reviewIndex = null
+    let reviewIndexError = null
     try {
       for (const article of updateCandidates) {
         try {
@@ -255,11 +246,11 @@ function ReleasesTab({ user }) {
         } catch (err) { failures.push(`${rec.title}: ${err.message}`) }
       }
       if (reviewDrops.length) {
-        try { await downloadReviewIndexPdf(reviewDrops.map(drop => drop.articleId)) }
-        catch (err) { reviewPdfError = err.message }
+        try { reviewIndex = await createReviewIndexDrop(reviewDrops.map(drop => drop.articleId)) }
+        catch (err) { reviewIndexError = err.message }
       }
     } finally {
-      setBulkDraftResult({ created, failures, skippedNew: createNewArticles.length >= 10, reviewDrops, reviewDropFailures, reviewPdfError })
+      setBulkDraftResult({ created, failures, skippedNew: createNewArticles.length >= 10, reviewDrops, reviewDropFailures, reviewIndex, reviewIndexError })
       setBulkDraftLoading(false)
     }
   }
@@ -1224,14 +1215,17 @@ function ReleasesTab({ user }) {
               {bulkDraftResult.failures.map((failure, index) => <p key={index}>⚠️ {failure}</p>)}
               {bulkDraftResult.reviewDrops?.length > 0 && (
                 <div style={{ marginTop: '0.75rem' }}>
-                  <p><strong>Review Drops for product managers</strong> — send each link to the article's PM. They approve or deny each edit, then send back the reviewed HTML file.</p>
+                  <p><strong>Review Drops for product managers</strong> — send each link to the article's PM. They approve or deny each edit and select Submit your decision; you get a Drop notification and the review appears on the index Drop.</p>
+                  {bulkDraftResult.reviewIndex?.url && (
+                    <p>📋 <a href={bulkDraftResult.reviewIndex.url} target="_blank" rel="noopener noreferrer"><strong>Open the review index Drop</strong></a> — {bulkDraftResult.reviewIndex.count} article{bulkDraftResult.reviewIndex.count === 1 ? '' : 's'}, with each submitted review and its approved HTML</p>
+                  )}
                   {bulkDraftResult.reviewDrops.map(drop => (
                     <p key={drop.slug}>🔗 <a href={drop.url} target="_blank" rel="noopener noreferrer">{drop.title}</a> — {drop.editCount} edit{drop.editCount === 1 ? '' : 's'}</p>
                   ))}
-                  <button className="btn btn-primary btn-sm" onClick={() => downloadReviewIndexPdf(bulkDraftResult.reviewDrops.map(drop => drop.articleId)).catch(err => window.alert(err.message))}>
-                    📄 Download review links PDF
+                  <button className="btn btn-primary btn-sm" onClick={() => createReviewIndexDrop(bulkDraftResult.reviewDrops.map(drop => drop.articleId)).then(reviewIndex => setBulkDraftResult(prev => ({ ...prev, reviewIndex, reviewIndexError: null }))).catch(err => window.alert(err.message))}>
+                    📋 {bulkDraftResult.reviewIndex?.url ? 'Update' : 'Publish'} review index Drop
                   </button>
-                  {bulkDraftResult.reviewPdfError && <p>⚠️ Review links PDF: {bulkDraftResult.reviewPdfError}</p>}
+                  {bulkDraftResult.reviewIndexError && <p>⚠️ Review index Drop: {bulkDraftResult.reviewIndexError}</p>}
                 </div>
               )}
               {bulkDraftResult.reviewDropFailures?.map((failure, index) => <p key={`drop-${index}`}>⚠️ Review Drop not created — {failure}</p>)}
