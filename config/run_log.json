@@ -1,270 +1,225 @@
 {
-  "timestamp": "2026-10-19T14:12:16.329Z",
-  "releaseVersion": "2.90",
-  "releaseTitle": "Release 2.90",
+  "timestamp": "2026-11-13T17:23:20.004Z",
+  "releaseVersion": "2.91",
+  "releaseTitle": "Release 2.91",
   "featuresDetected": [
-    "Claims Queues Now Generally Available",
-    "Reassign Cases When Deactivating a User",
-    "Expanded French-Canadian Support",
-    "Share Xactimate Estimates Right from Hi Marley",
-    "Control Which Case Types Each User Can Access",
-    "Cleaner, More Consistent Workflow Management for Partner Integrations",
-    "Filter Total Loss Assist Insights by Group",
-    "Outreach Replies Arrive with Full Context",
-    "Claims Questions Handled Wherever Policyholders Reach Out",
-    "Quiet Hours Based on the Policyholder's Own Time Zone",
-    "Service Messaging Refinements",
-    "Enhanced MyOrg Insights",
-    "Stream Media and Transcripts Directly from the Public API",
-    "Refreshed Sign-In Page",
-    "CSV Files No Longer Accepted as Inbound Media"
+    "Conversational FNOL Now Supports Agentic Voice",
+    "Enhancements to Bulk Actions for Assigning or Closing Cases",
+    "Manually Redact an Entire Text Message",
+    "Enhanced Case Audit Log: A Clearer, Filterable Case History",
+    "Choose Which Columns You See on the Users and Cases Pages",
+    "Find People and Cases Faster with Improved Search",
+    "Control Who Can Grant the Admin Role (Open Beta)",
+    "See Who's Available at a Glance on the Users Page",
+    "Update a Customer's Number When They Text from a New Phone",
+    "See Photo Details Right from the Image Viewer",
+    "Find the Right Auto Template Faster",
+    "New Time Zone Options for Canada and Arizona",
+    "See How Flagged Messages Get Resolved in My Team Insights",
+    "Filter My Org Insights by Contact Case Role",
+    "See Delivery Results for Each Outreach Campaign",
+    "See How Your Outreach Campaigns Perform with a New Outreach Insights Dashboard",
+    "A Fuller View of Inbound and Outbound Service",
+    "Service Inquiries Start Right Away with Automatic Opt-In",
+    "More Flexible Message Templates for Service"
   ],
   "searchQueriesUsed": [
-    "claims queues",
-    "language settings",
+    "bulk actions",
+    "assign cases",
+    "close cases",
+    "admin role",
+    "user roles",
     "auto replies",
-    "opt-in keyword",
-    "media API",
-    "allowed case types",
-    "quiet hours",
-    "MyOrg Insights"
+    "office hours",
+    "time zones",
+    "case audit log",
+    "filter case history",
+    "opt-in",
+    "automatic opt-in",
+    "service inquiries",
+    "message template tokens",
+    "service templates"
   ],
-  "articlesAnalyzed": 141,
+  "articlesAnalyzed": 176,
   "articlesFailedAnalysis": 0,
-  "releaseNotesSkipped": 79,
-  "alreadyCoveredFiltered": 119,
+  "releaseNotesSkipped": 91,
+  "alreadyCoveredFiltered": 166,
   "articlesToUpdate": [
     {
-      "id": 25732492045203,
-      "title": "Inbox",
+      "id": 15318300891283,
+      "title": "Bulk Actions",
       "confidence": 0.9,
       "action": "update_existing",
-      "reason": "The article describes Unaddressed and Unread cases, which are mutually exclusive notification modes. The release notes introduce Claims Queues, which may affect how cases are managed and prioritized in the inbox.",
-      "sectionToUpdate": "Overview, When Unaddressed Triggers, When Unaddressed Clears",
+      "reason": "The article currently describes the bulk actions with a 100-case limit, which is no longer applicable. The release notes indicate that users can now update all cases matching their filters in a single action, without the previous limit.",
+      "sectionToUpdate": "Bulk Case Close, Bulk Case Reassignment",
+      "proposedEditCount": 2,
+      "screenshotsFlagged": 2
+    },
+    {
+      "id": 15318252453907,
+      "title": "Cases Tab",
+      "confidence": 0.9,
+      "action": "update_existing",
+      "reason": "The article currently states that bulk actions are limited to 100 cases at a time, but the release notes indicate that this limit has been removed, allowing users to update all cases matching their filters in a single action.",
+      "sectionToUpdate": "Bulk Actions, Bulk Case Closure, Bulk Case Reassignment",
       "proposedEditCount": 3,
-      "screenshotsFlagged": 3
-    },
-    {
-      "id": 15431418808595,
-      "title": "Integrating Line of Business & Brands",
-      "confidence": 0.9,
-      "action": "update_existing",
-      "reason": "The release notes indicate new Public API endpoints for streaming media and transcripts directly, which may affect the API example and update instructions for cases in this article.",
-      "sectionToUpdate": "Case Creation via API Example, Updating Brand/Line of Business on Existing Cases",
-      "proposedEditCount": 2,
-      "screenshotsFlagged": 1
-    },
-    {
-      "id": 11217177144467,
-      "title": "Resend Welcome Message",
-      "confidence": 0.9,
-      "action": "update_existing",
-      "reason": "The release notes mention new Public API endpoints that return inbound media and case transcript PDFs directly in the response. This affects the response payload structure in the Message API Actions article, which needs to reflect these new endpoints and their response fields.",
-      "sectionToUpdate": "API Response, Response Fields Breakdown",
-      "proposedEditCount": 2,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 360026613773,
-      "title": "Case Creation",
-      "confidence": 0.85,
-      "action": "update_existing",
-      "reason": "The article needs to be updated to include the new option to assign cases to a queue during creation, which is now generally available with the Claims Queues feature.",
-      "sectionToUpdate": "How to Create a Case in Hi Marley",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 1
-    },
-    {
-      "id": 13657099258259,
-      "title": "Common API Structures",
-      "confidence": 0.85,
-      "action": "update_existing",
-      "reason": "The release notes mention new Public API endpoints for streaming media and transcripts directly, affecting the API response payloads. The article's 'Case Response Payload' and 'Case JSON Transcript Payload' sections need to include these new fields to accurately reflect the updated API capabilities.",
-      "sectionToUpdate": "Case Response Payload, Case JSON Transcript Payload",
-      "proposedEditCount": 2,
-      "screenshotsFlagged": 0
+      "screenshotsFlagged": 2
     },
     {
       "id": 360062596733,
       "title": "Users (Settings)",
-      "confidence": 0.85,
+      "confidence": 0.9,
       "action": "update_existing",
-      "reason": "The release notes introduce a new step for case reassignment when deactivating a user. The current article section on deactivating a user does not mention this new case reassignment step, which is crucial to ensure no cases are left without an owner.",
-      "sectionToUpdate": "Deactivate a User",
+      "reason": "The article needs to reflect the new restriction that only System Admins can assign the Admin role when using bulk import. Additionally, the FAQ should clarify that the Admin role cannot be assigned via bulk import unless the user performing the import is a System Admin.",
+      "sectionToUpdate": "Add Users in Bulk (CSV Upload), FAQ",
+      "proposedEditCount": 2,
+      "screenshotsFlagged": 1
+    },
+    {
+      "id": 6674494219667,
+      "title": "Send Template Message",
+      "confidence": 0.9,
+      "action": "update_existing",
+      "reason": "The release notes indicate that message templates with a line of business now send through the send-template-message API like any other template. This change needs to be reflected in the article to ensure users understand that the API now supports these templates.",
+      "sectionToUpdate": "API Request Fields",
       "proposedEditCount": 1,
       "screenshotsFlagged": 1
     },
     {
-      "id": 34176666638867,
-      "title": "Send Outbound Media",
-      "confidence": 0.85,
+      "id": 360049779194,
+      "title": "User Roles (Settings)",
+      "confidence": 0.9,
       "action": "update_existing",
-      "reason": "The release notes mention new Public API endpoints for streaming media and transcripts directly, which affects the API request and payload structure documented in this article.",
-      "sectionToUpdate": "API Request, Request Field Breakdown",
+      "reason": "The article needs to be updated to reflect the new restriction that only System Admins can assign the Admin role, as introduced in the release notes.",
+      "sectionToUpdate": "Types of Roles, Admin",
       "proposedEditCount": 2,
       "screenshotsFlagged": 0
     },
     {
-      "id": 11649555376275,
-      "title": "Push Media",
-      "confidence": 0.85,
+      "id": 360061568474,
+      "title": "Auto Replies",
+      "confidence": 0.9,
       "action": "update_existing",
-      "reason": "The release notes indicate new Public API endpoints for streaming media and transcripts directly, which affects how media is retrieved and possibly pushed. The current article does not reflect these changes, particularly in the API Request and Request Path Breakdown sections.",
-      "sectionToUpdate": "API Request, Request Path Breakdown, Request Query Breakdown",
-      "proposedEditCount": 3,
-      "screenshotsFlagged": 0
+      "reason": "The article needs to be updated to include the new time zone options for Manitoba, Alberta, British Columbia, and Arizona when setting Office Hours Messages.",
+      "sectionToUpdate": "Setting your Office Hours Messages",
+      "proposedEditCount": 1,
+      "screenshotsFlagged": 1
     },
     {
-      "id": 28487542098835,
-      "title": "Hi Marley Case Transcript & Media Options",
-      "confidence": 0.85,
+      "id": 17599917323923,
+      "title": "Audit Log (Open Beta)",
+      "confidence": 0.9,
       "action": "update_existing",
-      "reason": "The article needs to update the API and webhook sections to include the new endpoints for streaming media and transcripts directly from the Public API, as well as the changes in webhook payloads for media links.",
-      "sectionToUpdate": "Download Transcript API, POST Transcript to HTTP Address on Hi Marley Case Close Event Webhook",
+      "reason": "The article needs to be updated to reflect the enhanced capabilities of the Case Audit Log, including the ability to filter by event type, who took the action, or date, and the inclusion of new event types such as AI Assistant activity, scheduled messages, quiet hours, and contact changes.",
+      "sectionToUpdate": "What does the Audit Log track?, What Event Types are Tracked in the Case Audit Log?",
       "proposedEditCount": 2,
-      "screenshotsFlagged": 0
+      "screenshotsFlagged": 1
     },
     {
-      "id": 4405648246035,
-      "title": "SFTP Integration Overview",
-      "confidence": 0.85,
+      "id": 17393050033811,
+      "title": "Opt-in & Opt-Out Workflow for Texting",
+      "confidence": 0.9,
       "action": "update_existing",
-      "reason": "The release notes introduce new Public API endpoints for streaming media and transcripts, which affects how media files and transcripts are uploaded and accessed via the Hi Marley SFTP integration. The article needs to reflect the new API capabilities for direct media and transcript retrieval.",
-      "sectionToUpdate": "Overview, Implementation Process, Available Upload Cadences",
-      "proposedEditCount": 3,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 25701051296787,
-      "title": "Event ID 8: Email Transcripts/Media on Case Closure",
-      "confidence": 0.85,
-      "action": "update_existing",
-      "reason": "The release notes introduce new Public API endpoints for streaming media and transcripts directly, which affects the way media files are handled upon case closure. This article should mention the new API capability to ensure users are aware of the updated method for accessing media files.",
-      "sectionToUpdate": "Overview, Implementation Process",
-      "proposedEditCount": 2,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 9172162874899,
-      "title": "Send Message",
-      "confidence": 0.85,
-      "action": "update_existing",
-      "reason": "The release notes introduce new Public API endpoints for streaming media and transcripts directly, which affects the API response payload. The 'Response Fields Breakdown' section needs to be updated to include these new fields.",
-      "sectionToUpdate": "Response Fields Breakdown",
+      "reason": "The section on inbound-initiated opt-in methods needs to be updated to reflect the new automatic opt-in process for Service inquiries, where policyholders are automatically opted in when they text the Service line.",
+      "sectionToUpdate": "Option 4: Inbound-Initiated Opt-In Methods",
       "proposedEditCount": 1,
-      "screenshotsFlagged": 0
+      "screenshotsFlagged": 1
     },
     {
-      "id": 6652576348947,
-      "title": "Assign Case",
-      "confidence": 0.85,
+      "id": 360035620254,
+      "title": "Message Templates",
+      "confidence": 0.9,
       "action": "update_existing",
-      "reason": "The release introduces a new Public API endpoint that allows streaming media and transcripts directly, which affects the API documentation. The existing article does not mention this new functionality, which should be documented.",
-      "sectionToUpdate": "Case Reassignment API Flow, Important Note, Quiet Hours",
+      "reason": "The article needs to be updated to include the new general reference tokens ($customerFirstName, $customerFullName, $caseNumber) and the expanded use of the policy number token in Service templates.",
+      "sectionToUpdate": "Message Template Tokens",
       "proposedEditCount": 1,
-      "screenshotsFlagged": 0
+      "screenshotsFlagged": 1
     },
     {
-      "id": 7414651805587,
-      "title": "Integrating Group Management",
-      "confidence": 0.85,
+      "id": 13555719793555,
+      "title": "Org Settings",
+      "confidence": 0.86,
       "action": "update_existing",
-      "reason": "The release introduces new Public API endpoints for streaming media and transcripts directly, which should be documented in the 'API Overview' and 'System of Record Integration' sections to reflect the new capabilities.",
-      "sectionToUpdate": "API Overview, System of Record Integration",
-      "proposedEditCount": 2,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 46617049708307,
-      "title": "Streamlining Property Claims: How Hi Marley’s Workflow Assist™ Integration with VeriskTM XactAnalysis® Changes Everything",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release notes introduce the ability to share Xactimate estimates directly from Hi Marley, which is a new capability relevant to the Workflow Assist integration with Verisk XactAnalysis. This change should be documented in the article to reflect the enhanced functionality.",
-      "sectionToUpdate": "From Chaos to Clarity: How It Works",
+      "reason": "The article needs to be updated to reflect the new automatic opt-in process for Service inquiries, where policyholders are automatically opted in when they text the Service line, removing the need for them to reply 'YES'. This affects the description of the Opt-In Request and Confirmation messages.",
+      "sectionToUpdate": "Opt-In Messages",
       "proposedEditCount": 1,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 41697527177747,
-      "title": "Workflow Assist™ with XactAnalysis®",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release notes introduce a new feature allowing adjusters to share Xactimate estimates directly from Hi Marley, which should be documented in the 'Logging Texts in XactAnalysis' section to reflect this capability.",
-      "sectionToUpdate": "Logging Texts in XactAnalysis",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 33732839924499,
-      "title": "Hi Marley Overview for IT Teams",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release notes introduce new Public API endpoints that return inbound media and case transcript PDFs directly in the response. This affects the 'Case Transcripts' section, which currently does not mention this capability.",
-      "sectionToUpdate": "Case Transcripts",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 47639019436435,
-      "title": "Media Restrictions (Settings)",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release notes specify that CSV files are no longer accepted as inbound media, which affects the 'Text and vCard' section that currently lists CSV as a controllable file type.",
-      "sectionToUpdate": "Text and vCard",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 33624270058899,
-      "title": "Event ID 27: Opt-In",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release notes mention that language detection for French affirmative replies like 'OUI' automatically updates the policyholder's language preference to French. This affects the 'languagePreference' field in the webhook payload for Event ID 27: Opt-In, which should be updated to reflect this behavior.",
-      "sectionToUpdate": "Opt-In",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 20033765020819,
-      "title": "Subscribe HTTP Webhook",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release notes indicate new Public API endpoints for streaming media and transcripts directly, which affects the webhook payloads. The article's webhook events table needs to reflect these new endpoints.",
-      "sectionToUpdate": "Hi Marley Webhook Events Table",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 360054591054,
-      "title": "API Overview",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release introduces new API endpoints for streaming media and transcripts directly from the Public API. The article needs to include these new endpoints as they are relevant to API users.",
-      "sectionToUpdate": "API Endpoint Specific Articles",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 0
-    },
-    {
-      "id": 1500010676202,
-      "title": "Case Visibility",
-      "confidence": 0.8,
-      "action": "update_existing",
-      "reason": "The release notes mention new Public API endpoints that return inbound media and case transcript PDFs directly in the response. This affects the API's ability to handle case visibility and media streaming, which is relevant to the section discussing API support for Case Visibility.",
-      "sectionToUpdate": "How does Case Visibility work with the API?",
-      "proposedEditCount": 1,
-      "screenshotsFlagged": 0
+      "screenshotsFlagged": 2
     }
   ],
   "newArticlesToCreate": [],
   "unflaggedFeatures": [
-    "Reassign Cases When Deactivating a User",
-    "Share Xactimate Estimates Right from Hi Marley",
-    "Cleaner, More Consistent Workflow Management for Partner Integrations",
-    "Filter Total Loss Assist Insights by Group",
-    "Outreach Replies Arrive with Full Context",
-    "Claims Questions Handled Wherever Policyholders Reach Out",
-    "Refreshed Sign-In Page",
-    "CSV Files No Longer Accepted as Inbound Media"
+    "Conversational FNOL Now Supports Agentic Voice",
+    "Manually Redact an Entire Text Message",
+    "Choose Which Columns You See on the Users and Cases Pages",
+    "Find People and Cases Faster with Improved Search",
+    "See Who's Available at a Glance on the Users Page",
+    "Update a Customer's Number When They Text from a New Phone",
+    "See Photo Details Right from the Image Viewer",
+    "Find the Right Auto Template Faster",
+    "See How Flagged Messages Get Resolved in My Team Insights",
+    "Filter My Org Insights by Contact Case Role",
+    "See Delivery Results for Each Outreach Campaign",
+    "See How Your Outreach Campaigns Perform with a New Outreach Insights Dashboard",
+    "A Fuller View of Inbound and Outbound Service"
   ],
-  "warnings": []
+  "removedByChecks": [
+    {
+      "id": 15511918556307,
+      "title": "Chats Tab",
+      "stage": "second-check",
+      "reason": "The article is a broad, sunsetted overview of the Chats tab and only mentions Audit Log as a Case Actions menu option, so it does not document the enhanced audit log functionality or need the new filtering details."
+    },
+    {
+      "id": 51483457465235,
+      "title": "Chatting with Your Customer in the Hi Marley Mobile App",
+      "stage": "second-check",
+      "reason": "The article only explains how operators select and send templates in the mobile chat, while the release mainly changes template administration, filtering, and token behavior that this mobile workflow does not need to document."
+    },
+    {
+      "id": 360034769274,
+      "title": "Groups (Settings)",
+      "stage": "second-check",
+      "reason": "The article documents Groups management, not user role assignment or the User Management invite/edit/bulk workflows affected by the Admin-granting restriction."
+    },
+    {
+      "id": 46691439793427,
+      "title": "Getting Started with Settings",
+      "stage": "second-check",
+      "reason": "The article only introduces the Settings hub and search/navigation patterns, not the Active Hours, Office Hours, or Outreach time zone pickers where the new options apply."
+    },
+    {
+      "id": 17506735953811,
+      "title": "Unlock Users",
+      "stage": "second-check",
+      "reason": "The article is about unlocking blocked end users, not the Service inbound automatic opt-in workflow, and the release does not state a change to the Unlock Customer behavior."
+    },
+    {
+      "id": 46573000249875,
+      "title": "Property Claims Made Easy: Best Practices for Adjusters Using Hi Marley",
+      "stage": "second-check",
+      "reason": "This best-practices article only mentions message templates as a general adjuster efficiency tool for property claims, not the Service-specific template configuration, tokens, or bulk upload changes from the release."
+    },
+    {
+      "id": 53558794915347,
+      "title": "The Difference Between Active Hours and Quiet Hours",
+      "stage": "second-check",
+      "reason": "The article explains how Active Hours and Quiet Hours use time zones, but it does not document the time zone picker or available organization time zone options, so omitting the new Canada and Arizona options would not mislead readers here."
+    },
+    {
+      "id": 53558795046675,
+      "title": "The Difference Between Active Hours and Quiet Hours",
+      "stage": "second-check",
+      "reason": "The article explains how Active Hours and Quiet Hours use timezones generally, but it does not document the Active Hours timezone picker or its available options, so omitting the new Canada and Arizona choices would not mislead readers of this article."
+    },
+    {
+      "id": 54421726316691,
+      "title": "Get Active Hours",
+      "stage": "second-check",
+      "reason": "The article is an API reference and the release does not explicitly name the Get Active Hours API, and the current IANA time zone description is already broad enough that readers would not be misled without the new examples."
+    }
+  ],
+  "heldBackLowConfidence": [],
+  "warnings": [
+    "ℹ️ The feature checks removed 9 suggestions: \"Chats Tab\" — The article is a broad, sunsetted overview of the Chats tab and only mentions Audit Log as a Case Actions menu option, so it does not document the enhanced audit log functionality or need the new filtering details.; \"Chatting with Your Customer in the Hi Marley Mobile App\" — The article only explains how operators select and send templates in the mobile chat, while the release mainly changes template administration, filtering, and token behavior that this mobile workflow does not need to document.; \"Groups (Settings)\" — The article documents Groups management, not user role assignment or the User Management invite/edit/bulk workflows affected by the Admin-granting restriction.; \"Getting Started with Settings\" — The article only introduces the Settings hub and search/navigation patterns, not the Active Hours, Office Hours, or Outreach time zone pickers where the new options apply.; \"Unlock Users\" — The article is about unlocking blocked end users, not the Service inbound automatic opt-in workflow, and the release does not state a change to the Unlock Customer behavior.; \"Property Claims Made Easy: Best Practices for Adjusters Using Hi Marley\" — This best-practices article only mentions message templates as a general adjuster efficiency tool for property claims, not the Service-specific template configuration, tokens, or bulk upload changes from the release.; \"The Difference Between Active Hours and Quiet Hours\" — The article explains how Active Hours and Quiet Hours use time zones, but it does not document the time zone picker or available organization time zone options, so omitting the new Canada and Arizona options would not mislead readers here.; \"The Difference Between Active Hours and Quiet Hours\" — The article explains how Active Hours and Quiet Hours use timezones generally, but it does not document the Active Hours timezone picker or its available options, so omitting the new Canada and Arizona choices would not mislead readers of this article.; \"Get Active Hours\" — The article is an API reference and the release does not explicitly name the Get Active Hours API, and the current IANA time zone description is already broad enough that readers would not be misled without the new examples."
+  ]
 }
