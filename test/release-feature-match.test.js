@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildFocusedReleaseNotes, checkEditsMatchFeatures, splitReleaseIntoFeatures, isReasoningModel } from '../lib/release-feature-match.js';
+import { buildFocusedReleaseNotes, checkEditsMatchFeatures, splitReleaseIntoFeatures, isReasoningModel, modelRequestSettings, modelFromEnv } from '../lib/release-feature-match.js';
 
 const notes = `2.91 Release Notes
 Bulk Actions for Assigning or Closing Cases
@@ -57,4 +57,21 @@ test('skips a table of contents and uses each feature\'s real section', () => {
   const sections = splitReleaseIntoFeatures(withToc, features);
   assert.match(sections.get(features[0]), /100 cases/);
   assert.match(sections.get(features[1]), /existing contact/);
+});
+
+test('picks request settings that each kind of model accepts', () => {
+  assert.deepEqual(modelRequestSettings('gpt-4o', { temperature: 0.3, maxTokens: 2500, effort: 'low' }),
+    { temperature: 0.3, max_tokens: 2500 });
+  assert.deepEqual(modelRequestSettings('gpt-5.5', { temperature: 0.3, maxTokens: 2500, effort: 'low' }),
+    { max_completion_tokens: 10500, reasoning_effort: 'low' });
+});
+
+test('reads a model from the environment, falling back when unset or blank', () => {
+  delete process.env.ADP_TEST_MODEL;
+  assert.equal(modelFromEnv('ADP_TEST_MODEL', 'gpt-5.5'), 'gpt-5.5');
+  process.env.ADP_TEST_MODEL = '  ';
+  assert.equal(modelFromEnv('ADP_TEST_MODEL', 'gpt-5.5'), 'gpt-5.5');
+  process.env.ADP_TEST_MODEL = 'gpt-4o';
+  assert.equal(modelFromEnv('ADP_TEST_MODEL', 'gpt-5.5'), 'gpt-4o');
+  delete process.env.ADP_TEST_MODEL;
 });

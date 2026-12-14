@@ -25,7 +25,7 @@ import {
   searchArticles,
 } from "../lib/zendesk-api.js";
 import { getCurrentBrand } from "../config/zendesk.js";
-import { buildFocusedReleaseNotes, checkEditsMatchFeatures, isReasoningModel } from "../lib/release-feature-match.js";
+import { buildFocusedReleaseNotes, checkEditsMatchFeatures, isReasoningModel, modelFromEnv, modelRequestSettings } from "../lib/release-feature-match.js";
 import { reviewDropsEnabled, createArticleReviewDrop, createReviewIndexDrop } from "../lib/review-drop.js";
 import { NO_HISTORY_RULE, findNewHistoryPhrases } from "../lib/wording-rules.js";
 import { normalizedHeading, articleHeadings, sectionRange, locateEditRange, findDroppedContent } from "../lib/article-sections.js";
@@ -177,10 +177,10 @@ export async function reviseArticleSections({ originalHtml, proposedCopy, releas
         { role: "assistant", content: replacement },
         { role: "user", content: `Fix these problems and return the full section again.${dropped.sentences.length || dropped.images.length ? `\nYour revision deleted existing content that no edit asked to change. Restore exactly:\n${[...dropped.sentences.map((sentence) => `- Sentence: ${sentence}`), ...dropped.images.map((src) => `- Image: ${src}`)].join("\n")}` : ""}${history.length ? `\nThese sentences compare with how the product used to work. Rewrite each to state only how it works today (drop any mention of the old limit or behavior):\n${history.map((sentence) => `- ${sentence}`).join("\n")}` : ""}` },
       ];
+      const draftModel = modelFromEnv("RELEASE_DRAFT_MODEL", "gpt-5.5");
       const completion = await chatCompletionWithRetry({
-        model: process.env.RELEASE_DRAFT_MODEL || "gpt-4o",
-        temperature: 0.2,
-        max_tokens: 8000,
+        model: draftModel,
+        ...modelRequestSettings(draftModel, { temperature: 0.2, maxTokens: 8000, effort: process.env.RELEASE_DRAFT_EFFORT || "medium" }),
         messages,
       }, { label: `Revising "${heading}" in "${articleTitle}"`, maxTotalWaitMs: 240_000 });
       if (completion.choices?.[0]?.finish_reason === "length") throw new Error(`The "${heading}" update was too long to complete. No live update was made.`);
@@ -897,7 +897,9 @@ IMPORTANT NOTES ON featureChanges and relatedFeatures:
       ? `${imageContext.trimStart()}\n\nAnalyze this release and identify what Help Center articles need updating:\n\n${releaseNotes}`
       : `Analyze this release and identify what Help Center articles need updating:\n\n${releaseNotes}`;
 
-    // Call OpenAI API
+    // Finds the release's features and the search queries every later step depends on.
+    // One call per scan, so it runs on the stronger model by default (RELEASE_IMPACT_MODEL).
+    const impactModel = modelFromEnv("RELEASE_IMPACT_MODEL", "gpt-5.5");
     const openaiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -905,7 +907,7 @@ IMPORTANT NOTES ON featureChanges and relatedFeatures:
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4o",
+        model: impactModel,
         messages: [
           {
             role: "system",
@@ -916,8 +918,7 @@ IMPORTANT NOTES ON featureChanges and relatedFeatures:
             content: userContent,
           },
         ],
-        temperature: 0.4,
-        max_tokens: 2000,
+        ...modelRequestSettings(impactModel, { temperature: 0.4, maxTokens: 4000, effort: process.env.RELEASE_IMPACT_EFFORT || "medium" }),
       }),
     });
 
@@ -1766,10 +1767,10 @@ router.post("/create-new-article-draft", requireLocalAdmin, async (req, res) => 
     if (!releaseNotes) return res.status(400).json({ success: false, error: "No release notes are available for this session." });
 
     const profile = loadArticleWriterProfile();
+    const draftModel = modelFromEnv("RELEASE_DRAFT_MODEL", "gpt-5.5");
     const completion = await chatCompletionWithRetry({
-      model: process.env.RELEASE_DRAFT_MODEL || "gpt-4o",
-      temperature: 0.3,
-      max_tokens: 12000,
+      model: draftModel,
+      ...modelRequestSettings(draftModel, { temperature: 0.3, maxTokens: 12000, effort: process.env.RELEASE_DRAFT_EFFORT || "medium" }),
       messages: [
         { role: "system", content: `You are the Hi Marley Help Center article writer. Return only complete HTML, with no JSON and no Markdown code fence. Write accurate customer-facing Zendesk HTML. Do not include the title as an HTML heading, mention a release, or invent product behavior, UI labels, or configuration steps. ${NO_HISTORY_RULE} Follow this writer profile captured from the linked ChatGPT project:\n${JSON.stringify(profile, null, 2)}` },
         { role: "user", content: `Article title: ${title}\n\nWhy this article is needed:\n${reason || "Not supplied"}\n\nSuggested placement:\n${suggestedPlacement || "Not supplied"}\n\nRelated features:\n${Array.isArray(relatedFeatures) ? relatedFeatures.join(", ") : "Not supplied"}\n\nRelease notes:\n${releaseNotes}` },
@@ -2190,9 +2191,10 @@ If alreadyCovered is true, return: { "documentsFeature": false, "confidence": 0,
     const contextBlock = locationContext || ageContext ? `${locationContext}${ageContext}\n` : "";
     const imagesSection = imageInventoryBlock ? `${imageInventoryBlock}\n` : "";
 
-    // gpt-4o provides the stronger article-to-release matching and copy recommendations
-    // this review workflow needs. It can be overridden for cost or throughput testing.
-    const analysisModel = process.env.RELEASE_ANALYSIS_MODEL || "gpt-4o";
+    // Runs once per candidate article. Uses gpt-5.5 at low reasoning effort by default
+    // because its "already covered" decisions are final: they get no second check.
+    // RELEASE_ANALYSIS_MODEL / RELEASE_ANALYSIS_EFFORT override it for cost or speed.
+    const analysisModel = modelFromEnv("RELEASE_ANALYSIS_MODEL", "gpt-5.5");
 
     // Waits out OpenAI rate limits (429) and transient 5xx instead of failing the article.
     const data = await chatCompletionWithRetry(
@@ -2209,8 +2211,7 @@ If alreadyCovered is true, return: { "documentsFeature": false, "confidence": 0,
             content: `${contextBlock}${imagesSection}${focus.text}\n\n---\n\nArticle: "${articleTitle}"\n\nContent:\n${articleText}`,
           },
         ],
-        temperature: 0.3,
-        max_tokens: 2500,
+        ...modelRequestSettings(analysisModel, { temperature: 0.3, maxTokens: 2500, effort: process.env.RELEASE_ANALYSIS_EFFORT || "low" }),
       },
       { label: `Analyzing "${articleTitle}"` }
     );
@@ -2350,13 +2351,9 @@ Return ONLY JSON: {"keep": true|false, "confidence": 0.0-1.0, "reason": "one pla
       },
     ],
   };
-  if (isReasoningModel(model)) {
-    body.max_completion_tokens = 4000;
-    body.reasoning_effort = process.env.RELEASE_VERIFY_EFFORT || "medium";
-  } else {
-    body.temperature = 0.2;
-    body.max_tokens = 400;
-  }
+  Object.assign(body, isReasoningModel(model)
+    ? { max_completion_tokens: 4000, reasoning_effort: process.env.RELEASE_VERIFY_EFFORT || "medium" }
+    : { temperature: 0.2, max_tokens: 400 });
   try {
     const data = await chatCompletionWithRetry(body, { label: `Second check "${articleTitle}"` });
     const parsed = JSON.parse(String(data.choices?.[0]?.message?.content || "{}").replace(/^```json\n?|\n?```$/g, ""));

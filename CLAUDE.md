@@ -191,7 +191,8 @@ The PDF/CSV export endpoints (`/api/scanners/export-full-pdf`, `/api/scanners/ex
 - `POST /api/release-notes/analyze-article-impact` analyzes each article as full plain text. It returns `alreadyCovered` (filter out), `specificImpact` (article-specific reason), `affectedSections`, and `proposedCopy` (exact suggested edits in Hi Marley's voice).
 - After per-article analysis, `specificImpact` **overrides** the generic pre-match `reason` so every article in the results has a unique, accurate description rather than a copy of the same recommendation.
 - `api/scanners.js` `search-and-flag` fetches section + category names from Zendesk at the start of each scan and passes them to `analyze-article-impact` as `articleSectionName` / `articleCategoryName`. This gives the AI explicit context (e.g. "Integrations > Contact API Actions") to make accurate relevance decisions without needing a hard-coded exclusion list.
-- `analyze-article-impact` runs on `gpt-4o` by default (`RELEASE_ANALYSIS_MODEL` overrides it) at temperature 0.3. `OPENAI_MODEL` only affects translation. It is called once per candidate article, so it goes through `lib/openai-retry.js`, which waits out OpenAI rate limits (429) and transient 5xx errors instead of failing the article. Errors come back as `{ error, code, retryable, fatal }`; a `fatal` error (no quota, bad key) stops the scan early.
+- Release models: feature detection (`analyze-impact`), per-article analysis (`analyze-article-impact`), the second check and the section/new-article writer all default to `gpt-5.5`. Per-article analysis runs at `low` reasoning effort (it is called ~170 times a scan, and its "already covered" decisions get no second check); the others at `medium`. Keyword extraction (`gpt-4o-mini`) and related-link suggestions (`gpt-4o`) stay on cheaper models. `modelRequestSettings()` in `lib/release-feature-match.js` sends `max_completion_tokens` + `reasoning_effort` to gpt-5/o-series models and `temperature` + `max_tokens` to others, so any model name works in the env vars below. `OPENAI_MODEL` only affects translation.
+- `analyze-article-impact` is called once per candidate article, so it goes through `lib/openai-retry.js`, which waits out OpenAI rate limits (429) and transient 5xx errors instead of failing the article. Errors come back as `{ error, code, retryable, fatal }`; a `fatal` error (no quota, bad key) stops the scan early.
 - Articles that could not be analyzed are tracked as `analysisFailed`, **not** `alreadyCovered` — they appear in Scan Warnings (with OpenAI's actual error) and in the run log's `articlesFailedAnalysis`, and are never reported as "already covered".
 - Release notes (Web App Releases, Mobile App Releases, New and Notable) are excluded from the scan by `lib/release-notes-filter.js`. Zendesk search can't exclude a section, so `searchExcludingReleaseNotes()` in `api/scanners.js` over-fetches 100 results per query, drops release notes, then applies the per-query limit — otherwise release notes crowd real articles out of the top results. If those sections are ever recreated, update the IDs in that file (a name-based fallback catches most cases).
 - Two AI knowledge files accumulate learning over time — see **AI Learning & Context** section below.
@@ -215,7 +216,7 @@ The PDF/CSV export endpoints (`/api/scanners/export-full-pdf`, `/api/scanners/ex
 - **Focused features:** each candidate article is analyzed against only the release features it was matched to (every feature from any step-1 recommendation whose search queries found it — `matchedFeatures` in `search-and-flag`), plus the titles of the other features. `lib/release-feature-match.js` slices the release notes per feature. If none can be located, the full notes are used and the model is told to be especially strict.
 - **Feature fit first:** the model must answer `documentsFeature` (does this article actually document the feature?) and give a `confidence` score; every proposed edit must name its `feature`. Article age is no longer sent to the model.
 - **Code check:** `checkEditsMatchFeatures` rejects any edit whose feature wasn't matched to the article, or whose release quote isn't from that feature's text.
-- **Second check:** flagged articles only get a skeptical review by a stronger model (`RELEASE_VERIFY_MODEL`, default `gpt-5.5` with `RELEASE_VERIFY_EFFORT=medium`; set `off` to disable). Its confidence is combined (lower of the two). If the second check errors, the suggestion is kept and the error logged.
+- **Second check:** flagged articles only get a separate skeptical review, with more reasoning than the first pass (`RELEASE_VERIFY_MODEL`, default `gpt-5.5` with `RELEASE_VERIFY_EFFORT=medium`; set `off` to disable). Its confidence is combined (lower of the two). If the second check errors, the suggestion is kept and the error logged.
 - **Low confidence:** matches below `RELEASE_MIN_CONFIDENCE` (default 0.5) are held back and listed in the scan warnings, as are removals by the checks (also in the run log: `removedByChecks`, `heldBackLowConfidence`).
 - **Learning from PMs:** `node scripts/learn-from-pm-reviews.js <file>-reviewed.html [--apply]` turns denied edits into product-context rules and negative training examples (preview without `--apply`; never duplicates).
 - Manual Mode (`buildBatchArticleMessages`) still uses the older single-pass prompt.
@@ -353,7 +354,12 @@ SESSION_SECRET
 
 Optional:
 ```
-RELEASE_ANALYSIS_MODEL       # model for per-article release analysis (default "gpt-4o")
+RELEASE_IMPACT_MODEL         # model that finds release features + search queries (default "gpt-5.5")
+RELEASE_IMPACT_EFFORT        # reasoning effort for it (default "medium")
+RELEASE_ANALYSIS_MODEL       # model for per-article release analysis (default "gpt-5.5")
+RELEASE_ANALYSIS_EFFORT      # reasoning effort for it (default "low")
+RELEASE_DRAFT_MODEL          # model that rewrites article sections and drafts new articles (default "gpt-5.5")
+RELEASE_DRAFT_EFFORT         # reasoning effort for it (default "medium")
 RELEASE_VERIFY_MODEL         # stronger model for the second check on flagged articles (default "gpt-5.5"; "off" disables)
 RELEASE_VERIFY_EFFORT        # reasoning effort for that check (default "medium")
 RELEASE_MIN_CONFIDENCE       # hold back matches below this confidence (default 0.5)

@@ -22,6 +22,7 @@ import fs from "fs";
 import path from "path";
 import { fetchArticle, createArticle } from "../lib/zendesk-api.js";
 import { chatCompletionWithRetry } from "../lib/openai-retry.js";
+import { modelFromEnv, modelRequestSettings } from "../lib/release-feature-match.js";
 
 const args = process.argv.slice(2);
 const getArg = (name) => {
@@ -35,7 +36,8 @@ const apply = args.includes("--apply");
 const defaultSectionId = getArg("--default-section");
 const planPath = path.resolve(getArg("--plan") || "output/release-draft-plan.json");
 const writerContextPath = path.resolve(getArg("--writer-context") || "config/article-writer-context.json");
-const model = process.env.RELEASE_DRAFT_MODEL || "gpt-4o";
+const model = modelFromEnv("RELEASE_DRAFT_MODEL", "gpt-5.5");
+const draftEffort = process.env.RELEASE_DRAFT_EFFORT || "medium";
 
 if (args.includes("--help") || args.includes("-h")) {
   console.log(`\nCreate Zendesk drafts from a release scan plan.\n\n` +
@@ -114,8 +116,7 @@ async function draftExistingArticle(item, plan, writerContext) {
   const data = await chatCompletionWithRetry({
     model,
     response_format: { type: "json_object" },
-    temperature: 0.2,
-    max_tokens: 8000,
+    ...modelRequestSettings(model, { temperature: 0.2, maxTokens: 8000, effort: draftEffort }),
     messages: [
       {
         role: "system",
@@ -144,8 +145,7 @@ async function draftNewArticle(item, plan, sectionId, writerContext) {
   const data = await chatCompletionWithRetry({
     model,
     response_format: { type: "json_object" },
-    temperature: 0.3,
-    max_tokens: 8000,
+    ...modelRequestSettings(model, { temperature: 0.3, maxTokens: 8000, effort: draftEffort }),
     messages: [
       {
         role: "system",
